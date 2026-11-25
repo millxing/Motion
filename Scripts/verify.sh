@@ -12,5 +12,6 @@ cleanup() {
 trap cleanup EXIT
 hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
 mounted=true
+xcrun stapler validate "$mount/Motion.app"
 codesign --verify --deep --strict --verbose=2 "$mount/Motion.app"
 spctl --assess --type execute --verbose=4 "$mount/Motion.app"

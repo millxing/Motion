@@ -13,6 +13,12 @@ plutil -insert teamID -string "$DEVELOPMENT_TEAM" "$plist"
 plutil -insert signingStyle -string manual "$plist"
 plutil -insert signingCertificate -string 'Developer ID Application' "$plist"
 xcodebuild -quiet -exportArchive -archivePath "$archive" -exportPath "$out/export" -exportOptionsPlist "$plist"
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    ditto -c -k --keepParent "$out/export/Motion.app" "$out/Motion.zip"
+    Scripts/submit-notary.sh "$out/Motion.zip"
+    xcrun stapler staple "$out/export/Motion.app"
+    xcrun stapler validate "$out/export/Motion.app"
+fi
 mkdir "$out/image"
 ditto "$out/export/Motion.app" "$out/image/Motion.app"
 codesign --verify --deep --strict "$out/image/Motion.app"

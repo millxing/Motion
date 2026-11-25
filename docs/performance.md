@@ -14,3 +14,12 @@ M4 Max, macOS 27.2.1, two 3440 × 1440 displays at 100 Hz. Scripts/benchmark.sh 
 | 7680x4320-30-hevc.mov | 1 | off | 2.56% | 0.06% | 74.6 | 164 | 3 |
 
 The single-stream 4K HEVC sample used 3.35% CPU against the aspirational 3% target. Filters increased that sample to 10.09%. These are short process measurements. Decoder service CPU, energy, GPU occupancy, frame drops and long-run growth were not measured. A one-second synthetic clip cannot establish performance on a full project or validate HDR output. All profiles currently resolve to the same original asset.
+
+A separate stress check created, paused, resumed and disposed of 150 players, alternating filtered and unfiltered playback. Resident memory was 60 MiB at cycle 10 and 61 MiB at each ten-cycle sample from 30 through 150. It exercised decoder replacement. An overnight desktop run remains open.
+
+To repeat the stress check after generating the default fixture:
+
+```sh
+xcrun swiftc -O -swift-version 6 -parse-as-library Sources/{Treatment,Wallpaper}.swift Tests/Soak.swift -o build/Soak
+build/Soak build/fixtures/moving-bars.mp4 150
+```

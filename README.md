@@ -29,11 +29,12 @@ The tests briefly place a moving pattern on connected displays. The benchmark cr
 
 ## Package for direct distribution
 
-Use the Apple team associated with the installed Developer ID Application certificate. Set DEVELOPMENT_TEAM to its team ID and MOTION_BUNDLE_ID to com.robschoen.motion. Run Scripts/package.sh. It creates a new archive, exports the signed app, and produces a signed disk image with an Applications link. Set NOTARY_PROFILE to the name of a configured notarytool Keychain profile.
+Use the Apple team associated with the installed Developer ID Application certificate. Set DEVELOPMENT_TEAM to its team ID and MOTION_BUNDLE_ID to com.robschoen.motion. Set NOTARY_PROFILE before running Scripts/package.sh to staple the app inside the DMG. Run Scripts/package.sh. It creates a new archive, exports the signed app, and produces a signed disk image with an Applications link. Set NOTARY_PROFILE to the name of a configured notarytool Keychain profile.
 
 ```sh
+export NOTARY_PROFILE=your-profile
 Scripts/package.sh
-NOTARY_PROFILE=your-profile Scripts/notarize.sh path/to/Motion.dmg
+Scripts/notarize.sh path/to/Motion.dmg
 Scripts/verify.sh path/to/Motion.dmg
 ```
 

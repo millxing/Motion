@@ -9,3 +9,23 @@ Scripts/test.sh built Motion, verified its signature and agent flag, generated a
 M2 implementation uses Core Graphics display UUIDs and restores bookmarked assignments. The integration test passed on two physical displays with separate identities, identical monitor model names and one negative display origin. It restored both sessions and a manual pause after coordinator restart, combined simulated sleep events and verified exclusive audio. Physical disconnect, real sleep/wake, lock, Spaces and fullscreen still require manual tests. No fullscreen coverage heuristic is enabled.
 
 M3 and M4 code adds a SwiftData library, managed and referenced imports, cached thumbnails, collections, search, a shared preview/desktop canvas, trim, crop, effects, speed and volume. The integration test reopened a disk store and checked metadata, thumbnails, saved treatments, filtered playback, trim rejection and the original SHA-256 after removal. Both display and media integration tests passed. Appearance snapshots of Library, Editor and Settings were generated with Scripts/appearance.sh. These view-level captures omit the window toolbar and live video layer.
+
+## Personal release candidate 0.1 (1)
+
+Application source revision 5e98543. Distribution identifier com.robschoen.motion. The owner approved this identifier. Used the existing notarization profile referenced by Voice Studio. The working package is dist/Motion-0.1.dmg (260806 bytes). SHA-256: 2a51a9950589f4636e134acb6deadfe1fcc122bd002a8671f1fa14d6deb70e1c.
+
+| Gate | Result |
+| --- | --- |
+| M0 and M1 | Passed on the development Mac. |
+| M2 | Two-display assignment, retained manual pause, single audible session and restored bookmarks passed. Physical reconnection, sleep, lock and Spaces checks await owner observation. |
+| M3 | File import, metadata, cache, disk-store reopen, saved edits, missing-file rejection and original preservation passed in integration tests. Interactive relink and accessibility checks remain open. |
+| M4 | Shared preview framing, decoded SDR dimming, trimmed filtered loops and original-only profiles exercised. Short process measurements cover 1080p to 8K. PQ-tagged Main 10, portrait and variable-frame-rate files decoded. Calibrated HDR appearance and long desktop runs remain open. |
+| M5 | Signed archive exported. Apple accepted the app and final DMG separately. Both tickets stapled and validated. Mounted app passed strict signing checks and Gatekeeper. The standalone app passed syspolicy_check distribution. A copied quarantined DMG passed Gatekeeper on the development Mac. A recipient-device install remains pending. |
+| M6 and M7 | Planned. |
+| M8 | Optional and deferred. |
+
+The library, editor, settings, desktop and policy implementation are under Sources. Scripts contains build, test, fixture, inspection, benchmarking and release commands. Tests contains playback, display, storage, render, appearance and repeated-replacement checks. The distribution image and checksum are excluded from Git.
+
+Final checks included CONFIGURATION=Release Scripts/test.sh, Scripts/appearance.sh, Scripts/extra-fixtures.sh, Scripts/benchmark.sh, the 150-cycle stress check, Scripts/package.sh with a configured profile, Scripts/notarize.sh and Scripts/verify.sh. The first extracted-app assessment found a missing standalone staple. Packaging now submits the app before the disk image. The repeated assessment passed.
+
+Remaining release work is the manual matrix in verification.md. The package is suitable for personal testing. Friend-release acceptance still depends on the open hardware and visual checks. Additional limitations include original-only profiles, no general window-coverage pause detection, no fallback poster for a missing asset, and no measured decoder-energy or dropped-frame figures.

@@ -12,7 +12,7 @@
 | Missing file / unsupported codec | Automated missing-file rejection passed. Move a referenced file and relaunch. Choose Relink File in its library inspector, then Set Wallpaper. |
 | Trim, crop, SDR effects | Automated filtered trim played through two loops. Compare the editor and desktop on representative footage. They use the same canvas and treatment. |
 | HDR, mixed DPI, portrait, mirroring | Pending on suitable media or hardware. Color fidelity of filtered HDR is unverified. |
-| Soak / crash recovery | Short runs only. Run for an extended session, switch clips, track memory and quit. Check underlying wallpaper after a forced termination. |
+| Soak / crash recovery | 150 player replacements passed. Run for an extended desktop session, switch clips, track memory and quit. Check underlying wallpaper after a forced termination. |
 | Fresh recipient Mac | Pending independent downloaded-install check. Verify the DMG and launch from Applications on another Apple silicon Mac. |
 
 ## Troubleshooting
@@ -24,3 +24,7 @@ If a file is missing, reconnect its drive or choose the file again. For a librar
 Quality preferences currently use the original video for all three profiles. Proxy generation, scheduling, watched folders and synchronized panorama belong to later milestones. HDR effects, lock-screen playback and automatic fullscreen pause have no verified support. Sign-in registration can require approval in System Settings.
 
 The app uses accessory activation and public AppKit, Core Graphics and AVFoundation APIs. It does not request Accessibility, Screen Recording, administrator access or Full Disk Access.
+
+The render test decoded the same SDR frame with and without dimming. Summed mean RGB fell from 552 to 404. The preview and desktop canvas produced the same normalized image frame for Fit on a 3440 × 1440 target. The editor now uses the selected monitor's aspect ratio and pixel dimensions. Human inspection of HDR luminance, complex crop settings and color remains open.
+
+Scripts/extra-fixtures.sh generates portrait time-counter, variable-rate, seamless solid-color and 10-bit HEVC fixtures. The HEVC fixture is tagged BT.2020 with the PQ transfer function. AVFoundation decoded the tagged fixture and looped twice. Its synthetic pixel values do not provide a calibrated luminance reference.
