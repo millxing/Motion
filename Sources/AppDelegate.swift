@@ -1,9 +1,14 @@
 import AppKit
 import UniformTypeIdentifiers
+import SwiftUI
+import SwiftData
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
+    private var libraryWindow: NSWindow?
+    private var settingsWindow: NSWindow?
+    private var container: ModelContainer?
     private var status: NSStatusItem?
     private let coordinator = DisplayCoordinator()
     private var selection: String?
@@ -59,6 +64,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(saved?.muted == false ? "Mute" : "Unmute", #selector(toggleMute), "m", enabled: coordinator.sessions[first] != nil)
         menu.addItem(.separator())
         add(coordinator.testDisplay == first ? "Show on Desktop" : "Show in Test Window", #selector(toggleWindow), "", enabled: !allDisplays && hasVideo)
+        add("Library…", #selector(openLibrary), "l")
+        add("Settings…", #selector(openSettings), ",")
+        let volume = NSMenu()
+        for percent in [0, 25, 50, 75, 100] {
+            let item = volume.addItem(withTitle: "\(percent)%", action: #selector(setVolume(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = percent
+            item.state = Float(percent)/100 == (saved?.volume ?? 1) ? .on : .off
+        }
+        let volumeItem = menu.addItem(withTitle: "Volume", action: nil, keyEquivalent: "")
+        volumeItem.submenu = volume
+        volumeItem.isEnabled = hasVideo
         menu.addItem(.separator())
         add("Quit Motion", #selector(quit), "q")
     }
@@ -97,6 +114,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleWindow() {
         if let id = targets.first { coordinator.togglePresentation(id: id) }
+    }
+
+    @objc private func setVolume(_ sender: NSMenuItem) {
+        if let id = targets.first { coordinator.setVolume(Float(sender.tag)/100, id: id) }
+    }
+
+    private func window<Content: View>(_ title: String, _ size: NSSize, _ view: Content) -> NSWindow {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.title = title
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.setContentSize(size)
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.setFrameAutosaveName("Motion " + title)
+        return window
+    }
+
+    @objc private func openLibrary() {
+        do {
+            if libraryWindow == nil {
+                let store = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self))
+                container = store
+                libraryWindow = window("Library", NSSize(width: 920, height: 580), LibraryView(coordinator: coordinator).modelContainer(store))
+            }
+            NSApp.activate()
+            libraryWindow?.makeKeyAndOrderFront(nil)
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc private func openSettings() {
+        if settingsWindow == nil { settingsWindow = window("Settings", NSSize(width: 520, height: 370), SettingsView(coordinator: coordinator)) }
+        NSApp.activate()
+        settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func quit() { NSApp.terminate(nil) }

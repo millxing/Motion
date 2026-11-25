@@ -6,15 +6,28 @@ final class Playback {
     let player = AVQueuePlayer()
     let looper: AVPlayerLooper
 
-    init(url: URL) async throws {
+    let treatment: Treatment
+    let naturalSize: CGSize
+
+    init(url: URL, treatment: Treatment = Treatment()) async throws {
+        self.treatment = treatment
         let asset = AVURLAsset(url: url)
         guard try await asset.load(.isPlayable),
-              try await !asset.loadTracks(withMediaType: .video).isEmpty,
+              let track = try await asset.loadTracks(withMediaType: .video).first,
               try await asset.load(.duration).seconds > 0 else {
             throw CocoaError(.fileReadCorruptFile)
         }
         player.isMuted = true
-        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: asset))
+        let oriented = try await track.load(.naturalSize).applying(track.load(.preferredTransform))
+        naturalSize = CGSize(width: abs(oriented.width), height: abs(oriented.height))
+        let range = try await treatment.range(duration: asset.load(.duration).seconds)
+        let item = AVPlayerItem(asset: asset)
+        if treatment.usesFilters {
+            item.videoComposition = try await AVVideoComposition.videoComposition(with: asset, applyingCIFiltersWithHandler: { request in
+                request.finish(with: treatment.filtered(request.sourceImage), context: nil)
+            })
+        }
+        looper = AVPlayerLooper(player: player, templateItem: item, timeRange: range)
     }
 
     func stop() {
@@ -31,6 +44,43 @@ final class DesktopWindow: NSWindow {
 }
 
 @MainActor
+final class VideoCanvas: NSView {
+    let video: AVPlayerLayer
+    let session: Playback
+
+    init(_ session: Playback) {
+        self.session = session
+        video = AVPlayerLayer(player: session.player)
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.cgColor
+        layer?.masksToBounds = true
+        layer?.addSublayer(video)
+        video.videoGravity = .resize
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let t = session.treatment
+        let size = session.naturalSize
+        guard size.width > 0, size.height > 0 else { return }
+        let sx = bounds.width / size.width
+        let sy = bounds.height / size.height
+        let factor = t.scale == "Original" ? 1 / (window?.backingScaleFactor ?? 1) : t.scale == "Fit" ? min(sx, sy) : max(sx, sy)
+        let width = (t.scale == "Stretch" ? bounds.width : size.width * factor) * t.zoom
+        let height = (t.scale == "Stretch" ? bounds.height : size.height * factor) * t.zoom
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        video.frame = CGRect(x: (bounds.width - width)/2 + t.horizontal * abs(bounds.width - width)/2,
+                             y: (bounds.height - height)/2 + t.vertical * abs(bounds.height - height)/2,
+                             width: width, height: height)
+        CATransaction.commit()
+    }
+}
+
+@MainActor
 final class Presentation {
     let window: NSWindow
     let layer: AVPlayerLayer
@@ -38,7 +88,7 @@ final class Presentation {
     init(screen: NSScreen, playback: Playback, testWindow: Bool) {
         if testWindow {
             window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 405),
-                              styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
             window.title = "Motion Playback Test"
             window.center()
         } else {
@@ -51,11 +101,8 @@ final class Presentation {
         }
         window.isReleasedWhenClosed = false
         window.hidesOnDeactivate = false
-        let view = NSView()
-        layer = AVPlayerLayer(player: playback.player)
-        layer.videoGravity = .resizeAspectFill
-        view.layer = layer
-        view.wantsLayer = true
+        let view = VideoCanvas(playback)
+        layer = view.video
         window.contentView = view
         window.orderFrontRegardless()
     }

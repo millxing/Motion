@@ -12,6 +12,8 @@ extension NSScreen {
 struct Assignment: Codable, Equatable {
     var bookmark: Data
     var name: String
+    var treatment: Treatment?
+    var volume: Float?
     var paused = false
     var muted = true
 }
@@ -32,7 +34,7 @@ final class DisplayCoordinator: NSObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        assignments = defaults.data(forKey: "assignments.v1").flatMap {
+        assignments = defaults.object(forKey: "restoreOnLaunch") as? Bool == false ? [:] : defaults.data(forKey: "assignments.v1").flatMap {
             try? JSONDecoder().decode([String: Assignment].self, from: $0)
         } ?? [:]
         super.init()
@@ -68,8 +70,10 @@ final class DisplayCoordinator: NSObject {
         reconcile()
     }
 
+    func refreshPower() { updatePower(); reconcile() }
+
     private func updatePower() {
-        if ProcessInfo.processInfo.isLowPowerModeEnabled { reasons.insert("Low Power Mode") }
+        if defaults.object(forKey: "pauseLowPower") as? Bool != false && ProcessInfo.processInfo.isLowPowerModeEnabled { reasons.insert("Low Power Mode") }
         else { reasons.remove("Low Power Mode") }
         switch ProcessInfo.processInfo.thermalState {
         case .serious, .critical: reasons.insert("Thermal pressure")
@@ -97,13 +101,14 @@ final class DisplayCoordinator: NSObject {
         }
     }
 
-    func load(_ url: URL, id: String, restoring: Bool = false) {
+    func load(_ url: URL, id: String, restoring: Bool = false, treatment: Treatment = Treatment()) {
         pending[id]?.cancel()
         errors[id] = nil
         pending[id] = Task {
             do {
                 let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
-                let session = try await Playback(url: url)
+                let chosen = restoring ? assignments[id]?.treatment ?? Treatment() : treatment
+                let session = try await Playback(url: url, treatment: chosen)
                 guard !Task.isCancelled, let screen = screens.first(where: { $0.id == id })?.screen else {
                     session.stop()
                     return
@@ -113,6 +118,11 @@ final class DisplayCoordinator: NSObject {
                 var assignment = restoring ? assignments[id] : nil
                 assignment = assignment ?? Assignment(bookmark: bookmark, name: url.lastPathComponent)
                 assignment?.bookmark = bookmark
+                assignment?.treatment = chosen
+                if !restoring, let old = assignments[id] {
+                    assignment?.paused = old.paused
+                    assignment?.volume = old.volume
+                }
                 assignments[id] = assignment
                 sessions[id] = session
                 windows[id] = Presentation(screen: screen, playback: session, testWindow: testDisplay == id)
@@ -142,6 +152,12 @@ final class DisplayCoordinator: NSObject {
         save()
     }
 
+    func setVolume(_ volume: Float, id: String) {
+        assignments[id]?.volume = volume
+        sessions[id]?.player.volume = volume
+        save()
+    }
+
     func togglePresentation(id: String) {
         let previous = testDisplay
         testDisplay = previous == id ? nil : id
@@ -157,8 +173,9 @@ final class DisplayCoordinator: NSObject {
     private func applyPolicy(_ id: String, _ session: Playback) {
         guard let assignment = assignments[id] else { return }
         session.player.isMuted = assignment.muted
+        session.player.volume = assignment.volume ?? 1
         if assignment.paused || !reasons.isEmpty { session.player.pause() }
-        else { session.player.play() }
+        else { session.player.playImmediately(atRate: Float(session.treatment.speed)) }
     }
 
     private func save() {

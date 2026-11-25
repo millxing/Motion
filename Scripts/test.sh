@@ -6,7 +6,9 @@ app="build/Build/Products/${CONFIGURATION:-Debug}/Motion.app"
 codesign --verify --strict "$app"
 test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" = true
 Scripts/fixture.sh
-xcrun swiftc -swift-version 6 -parse-as-library Sources/Wallpaper.swift Tests/PlaybackCheck.swift -o build/PlaybackCheck
+xcrun swiftc -swift-version 6 -parse-as-library Sources/Treatment.swift Sources/Wallpaper.swift Tests/PlaybackCheck.swift -o build/PlaybackCheck
 build/PlaybackCheck build/fixtures/moving-bars.mp4
-xcrun swiftc -swift-version 6 -parse-as-library Sources/Wallpaper.swift Sources/Displays.swift Tests/DisplayCheck.swift -o build/DisplayCheck
+xcrun swiftc -swift-version 6 -parse-as-library Sources/Treatment.swift Sources/Wallpaper.swift Sources/Displays.swift Tests/DisplayCheck.swift -o build/DisplayCheck
 build/DisplayCheck build/fixtures/moving-bars.mp4
+xcrun swiftc -swift-version 6 -parse-as-library Sources/{MediaLibrary,Treatment,Wallpaper}.swift Tests/LibraryCheck.swift -o build/LibraryCheck
+build/LibraryCheck build/fixtures/moving-bars.mp4
