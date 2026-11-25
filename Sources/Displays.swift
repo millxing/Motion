@@ -15,6 +15,7 @@ struct Assignment: Codable, Equatable {
     var treatment: Treatment?
     var volume: Float?
     var pauseUntil: Date?
+    var showsSystemWallpaper: Bool?
     var paused = false
     var muted = true
 }
@@ -90,7 +91,11 @@ final class DisplayCoordinator: NSObject {
         for (id, screen) in screens {
             scheduleResume(id)
             guard let saved = assignments[id] else { continue }
+            if saved.showsSystemWallpaper == true { continue }
             if let session = sessions[id] {
+                if windows[id] == nil {
+                    windows[id] = Presentation(screen: screen, playback: session, testWindow: false)
+                }
                 if testDisplay != id { windows[id]?.window.setFrame(screen.frame, display: true) }
                 applyPolicy(id, session)
             } else if pending[id] == nil {
@@ -140,6 +145,20 @@ final class DisplayCoordinator: NSObject {
         }
     }
 
+    func showSystemWallpaper(_ show: Bool, ids: [String]) {
+        for id in ids where assignments[id] != nil {
+            assignments[id]?.showsSystemWallpaper = show
+            if show {
+                pending.removeValue(forKey: id)?.cancel()
+                sessions[id]?.player.pause()
+                windows.removeValue(forKey: id)?.close()
+                if testDisplay == id { testDisplay = nil }
+            }
+        }
+        save()
+        reconcile()
+    }
+
     func setPaused(_ paused: Bool, ids: [String], until: Date? = nil) {
         for id in ids {
             assignments[id]?.paused = paused
@@ -186,6 +205,7 @@ final class DisplayCoordinator: NSObject {
     }
 
     func togglePresentation(id: String) {
+        guard assignments[id]?.showsSystemWallpaper != true else { return }
         let previous = testDisplay
         testDisplay = previous == id ? nil : id
         for (key, screen) in screens where key == previous || key == testDisplay {
@@ -201,7 +221,7 @@ final class DisplayCoordinator: NSObject {
         guard let assignment = assignments[id] else { return }
         session.player.isMuted = assignment.muted
         session.player.volume = assignment.volume ?? 1
-        if assignment.paused || !reasons.isEmpty { session.player.pause() }
+        if assignment.showsSystemWallpaper == true || assignment.paused || !reasons.isEmpty { session.player.pause() }
         else { session.player.playImmediately(atRate: Float(session.treatment.speed)) }
     }
 

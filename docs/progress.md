@@ -35,3 +35,9 @@ Remaining release work is the manual matrix in verification.md. The package is s
 Video Framing applies Fit Entire Video or Fill Screen to the selected display or all active displays. It centers the video at 1× zoom and updates the existing player layer while preserving playback position and pause state. Motion saves the choice with each display assignment.
 
 The Release test suite passed. With a 16:9 fixture, the render test measured 440-pixel side bars on a 3440 × 1440 canvas and 152-pixel top and bottom bars on a 1280 × 1024 canvas. The two-display integration test changed the paused display to Fit, checked that the second display kept Fill, and restored the first display's Fit selection after restart.
+
+## Motion 0.1.2 (3) — switch to the system wallpaper
+
+The menu offers Show System Wallpaper or Show Motion Wallpaper for the selected display or all assigned displays. Showing the system wallpaper closes Motion’s window and pauses the video. Switching back reuses the loaded player. The assignment records the choice so a hidden wallpaper stays hidden on restart. Choosing a new video explicitly shows that video.
+
+The Release suite passed. The two-display test checked the number of visible desktop windows after hiding one and then both, verified that wake kept the desktop hidden, checked playback position and manual pause, resumed a playing display independently and restored hidden assignments without launching players.

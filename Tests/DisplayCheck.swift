@@ -29,11 +29,35 @@ struct DisplayCheck {
         precondition(coordinator.sessions.values.allSatisfy { $0.player.rate == 0 })
         events.post(name: NSWorkspace.didWakeNotification, object: nil)
         precondition(coordinator.sessions[ids[0]]?.player.rate == 0)
+        func visibleDesktops() -> Int {
+            app.windows.filter { $0 is DesktopWindow && $0.isVisible }.count
+        }
+        coordinator.showSystemWallpaper(true, ids: [ids[0]])
+        precondition(visibleDesktops() == ids.count - 1)
+        events.post(name: NSWorkspace.didWakeNotification, object: nil)
+        precondition(visibleDesktops() == ids.count - 1 && session?.player.rate == 0)
+        let position = session?.player.currentTime()
+        coordinator.showSystemWallpaper(false, ids: [ids[0]])
+        precondition(visibleDesktops() == ids.count && session?.player.currentTime() == position)
+        precondition(session?.player.rate == 0 && coordinator.sessions[ids[0]] === session)
+        coordinator.showSystemWallpaper(true, ids: ids)
+        precondition(visibleDesktops() == 0)
+        precondition(coordinator.sessions.values.allSatisfy { $0.player.rate == 0 })
+        if let other = ids.dropFirst().first {
+            coordinator.setPaused(false, ids: [other])
+            precondition(coordinator.sessions[other]?.player.rate == 0)
+            coordinator.showSystemWallpaper(false, ids: [other])
+            precondition(visibleDesktops() == 1)
+            if coordinator.reasons.isEmpty { precondition(coordinator.sessions[other]?.player.rate == 1) }
+            coordinator.showSystemWallpaper(true, ids: [other])
+        }
         coordinator.stop()
         precondition(coordinator.sessions.isEmpty)
         let restored = DisplayCoordinator(defaults: defaults)
         restored.start()
         defer { restored.stop() }
+        precondition(restored.sessions.isEmpty && ids.allSatisfy { restored.assignments[$0]?.showsSystemWallpaper == true })
+        restored.showSystemWallpaper(false, ids: ids)
         try await waitForSessions(restored, ids.count)
         precondition(restored.sessions[ids[0]]?.treatment.scale == "Fit")
         precondition(restored.assignments[ids[0]]?.paused == true)

@@ -74,6 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for reason in coordinator.reasons.sorted() {
             menu.addItem(withTitle: "Paused · " + reason, action: nil, keyEquivalent: "").isEnabled = false
         }
+        let assigned = ids.compactMap { coordinator.assignments[$0] }
+        let useMotion = assigned.contains { $0.showsSystemWallpaper == true }
+        add(useMotion ? "Show Motion Wallpaper" : "Show System Wallpaper",
+            #selector(toggleWallpaper), "", enabled: !assigned.isEmpty)
         add("Choose Video…", #selector(choose), "o")
         add(ids.contains { coordinator.assignments[$0]?.paused == true } ? "Resume" : "Pause", #selector(togglePause), "p", enabled: hasVideo)
         let framing = NSMenu()
@@ -101,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add("Next Library Video", #selector(nextVideo), "]")
         add(saved?.muted == false ? "Mute" : "Unmute", #selector(toggleMute), "m", enabled: coordinator.sessions[first] != nil)
         menu.addItem(.separator())
-        add(coordinator.testDisplay == first ? "Show on Desktop" : "Show in Test Window", #selector(toggleWindow), "", enabled: !allDisplays && hasVideo)
+        add(coordinator.testDisplay == first ? "Show on Desktop" : "Show in Test Window", #selector(toggleWindow), "", enabled: !allDisplays && hasVideo && saved?.showsSystemWallpaper != true)
         add("Library…", #selector(openLibrary), "l")
         add("Settings…", #selector(openSettings), ",")
         let volume = NSMenu()
@@ -140,6 +144,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func selectDisplay(_ sender: NSMenuItem) {
         selection = sender.representedObject as? String
         allDisplays = selection == nil
+    }
+
+    @objc private func toggleWallpaper() {
+        let showSystem = !targets.contains { coordinator.assignments[$0]?.showsSystemWallpaper == true }
+        coordinator.showSystemWallpaper(showSystem, ids: targets)
     }
 
     @objc private func togglePause() {
