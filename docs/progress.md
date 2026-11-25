@@ -47,3 +47,9 @@ The Release suite passed. The two-display test checked the number of visible des
 The menu restarts visible assigned videos at their individual trim points using a shared AVPlayer host-clock time. It clears manual and timed pauses for those videos. System suspension still applies. Hidden wallpapers stay hidden.
 
 The Release test suite passed. On two displays, the integration test deliberately offset the playheads before restarting them. It checked that elapsed playback times agreed within one 30 fps frame. A separate run with trim starts of 0 and 0.4 seconds also passed. These checks sample player time, not monitor scanout or long-term drift.
+
+## Motion 0.1.4 (5) — app identity and menu cleanup
+
+Settings displays the bundle version, build number and website on every tab. The last menu item opens the same website. The Settings command hides its menu image. Removed explicit keyboard shortcuts from the status menu, library import and editor actions. The asset catalog contains the owner's color application icon and monochrome menu bar artwork.
+
+The release suite passed. The menu check inspected the native menu and its submenus, the Settings image preference, website placement and the packaged icons. The installed application reported version 0.1.4, build 5.

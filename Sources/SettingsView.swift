@@ -1,6 +1,16 @@
 import SwiftUI
 import ServiceManagement
 
+enum MotionInfo {
+    static let website = URL(string: "https://entangledparticles.xyz/")!
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "Development"
+        guard let build = info?["CFBundleVersion"] as? String else { return version }
+        return "\(version) (\(build))"
+    }
+}
+
 struct SettingsView: View {
     let coordinator: DisplayCoordinator
     @AppStorage("managedImports") private var managed = false
@@ -45,7 +55,15 @@ struct SettingsView: View {
                     } catch { message = error.localizedDescription }
                 }
             }.tabItem { Label("Diagnostics", systemImage: "waveform.path.ecg") }
-        }.formStyle(.grouped).padding().frame(minWidth: 440, minHeight: 300)
+        }.formStyle(.grouped)
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Text("Motion \(MotionInfo.version)").foregroundStyle(.secondary)
+                Spacer()
+                Link(MotionInfo.website.host()!, destination: MotionInfo.website)
+            }.font(.callout).padding(.top, 8)
+        }
+        .padding().frame(minWidth: 440, minHeight: 300)
         .onAppear { refresh() }
         .alert("Motion", isPresented: Binding(get: { !message.isEmpty }, set: { if !$0 { message = "" } })) {
             Button("OK") { message = "" }

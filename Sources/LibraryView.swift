@@ -70,7 +70,7 @@ struct LibraryView: View {
         .navigationTitle("Library")
         .searchable(text: $search, prompt: "Search names or tags")
         .toolbar {
-            Button("Import", systemImage: "plus", action: pickFiles).keyboardShortcut("o")
+            Button("Import", systemImage: "plus", action: pickFiles)
             Menu("Sort", systemImage: "arrow.up.arrow.down") {
                 Picker("Sort", selection: $sortByDuration) {
                     Text("Name").tag(false)

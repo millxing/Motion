@@ -70,14 +70,14 @@ struct Editor: View {
             HStack {
                 Button("Reset") { draft = Treatment() }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }
                 Button("Apply") {
                     do {
                         _ = try draft.range(duration: media.duration)
                         try apply(draft, display?.motionID)
                         dismiss()
                     } catch { self.error = error.localizedDescription }
-                }.keyboardShortcut(.defaultAction)
+                }
             }
         }
         .padding().frame(minWidth: 480, idealWidth: 560, minHeight: 540, idealHeight: 720)

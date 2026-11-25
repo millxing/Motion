@@ -29,7 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status?.button?.image = NSImage(systemSymbolName: "play.rectangle", accessibilityDescription: "Motion")
+        status?.button?.image = NSImage(named: "StatusIcon")
+        status?.button?.setAccessibilityLabel("Motion")
         status?.button?.toolTip = "Motion wallpaper controls"
         menu.delegate = self
         menu.autoenablesItems = false
@@ -77,11 +78,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let assigned = ids.compactMap { coordinator.assignments[$0] }
         let useMotion = assigned.contains { $0.showsSystemWallpaper == true }
         add(useMotion ? "Show Motion Wallpaper" : "Show System Wallpaper",
-            #selector(toggleWallpaper), "", enabled: !assigned.isEmpty)
-        add("Choose Video…", #selector(choose), "o")
-        add(ids.contains { coordinator.assignments[$0]?.paused == true } ? "Resume" : "Pause", #selector(togglePause), "p", enabled: hasVideo)
+            #selector(toggleWallpaper), enabled: !assigned.isEmpty)
+        add("Choose Video…", #selector(choose))
+        add(ids.contains { coordinator.assignments[$0]?.paused == true } ? "Resume" : "Pause", #selector(togglePause), enabled: hasVideo)
         add(allDisplays ? "Restart and Play Together" : "Restart and Play",
-            #selector(restart), "", enabled: !coordinator.restartTargets(ids).isEmpty)
+            #selector(restart), enabled: !coordinator.restartTargets(ids).isEmpty)
         let framing = NSMenu()
         let treatments = ids.compactMap { coordinator.sessions[$0]?.treatment }
         for (scale, title) in [("Fit", "Fit Entire Video"), ("Fill", "Fill Screen")] {
@@ -103,13 +104,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pauseFor = menu.addItem(withTitle: "Pause For", action: nil, keyEquivalent: "")
         pauseFor.submenu = timed
         pauseFor.isEnabled = hasVideo
-        add("Previous Library Video", #selector(previousVideo), "[")
-        add("Next Library Video", #selector(nextVideo), "]")
-        add(saved?.muted == false ? "Mute" : "Unmute", #selector(toggleMute), "m", enabled: coordinator.sessions[first] != nil)
+        add("Previous Library Video", #selector(previousVideo))
+        add("Next Library Video", #selector(nextVideo))
+        add(saved?.muted == false ? "Mute" : "Unmute", #selector(toggleMute), enabled: coordinator.sessions[first] != nil)
         menu.addItem(.separator())
-        add(coordinator.testDisplay == first ? "Show on Desktop" : "Show in Test Window", #selector(toggleWindow), "", enabled: !allDisplays && hasVideo && saved?.showsSystemWallpaper != true)
-        add("Library…", #selector(openLibrary), "l")
-        add("Settings…", #selector(openSettings), ",")
+        add(coordinator.testDisplay == first ? "Show on Desktop" : "Show in Test Window", #selector(toggleWindow), enabled: !allDisplays && hasVideo && saved?.showsSystemWallpaper != true)
+        add("Library…", #selector(openLibrary))
+        let settings = add("Settings…", #selector(openSettings))
+        if #available(macOS 27, *) { settings.preferredImageVisibility = .hidden }
         let volume = NSMenu()
         for percent in [0, 25, 50, 75, 100] {
             let item = volume.addItem(withTitle: "\(percent)%", action: #selector(setVolume(_:)), keyEquivalent: "")
@@ -121,13 +123,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         volumeItem.submenu = volume
         volumeItem.isEnabled = hasVideo
         menu.addItem(.separator())
-        add("Quit Motion", #selector(quit), "q")
+        add("Quit Motion", #selector(quit))
+        menu.addItem(.separator())
+        add(MotionInfo.website.host()!, #selector(openWebsite))
     }
 
-    private func add(_ title: String, _ action: Selector, _ key: String, enabled: Bool = true) {
-        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+    @discardableResult
+    private func add(_ title: String, _ action: Selector, enabled: Bool = true) -> NSMenuItem {
+        let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
         item.target = self
         item.isEnabled = enabled
+        return item
     }
 
     @objc private func choose() {
@@ -221,6 +227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
+
+    @objc private func openWebsite() { NSWorkspace.shared.open(MotionInfo.website) }
 
     @objc private func quit() { NSApp.terminate(nil) }
 
