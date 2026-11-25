@@ -14,8 +14,34 @@ struct DisplayCheck {
         let ids = coordinator.screens.map(\.id)
         precondition(!ids.isEmpty && Set(ids).count == ids.count)
         let url = URL(fileURLWithPath: CommandLine.arguments[1])
-        for id in ids { coordinator.load(url, id: id) }
+        for (index, id) in ids.enumerated() {
+            var treatment = Treatment()
+            treatment.start = Double(index % 2) * 0.4
+            treatment.end = treatment.start + 1.5
+            coordinator.load(url, id: id, treatment: treatment)
+        }
         try await waitForSessions(coordinator, ids.count)
+        if coordinator.reasons.isEmpty {
+            for _ in 0..<100 {
+                if coordinator.restartTargets(ids).count == ids.count { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            coordinator.setPaused(true, ids: ids, until: Date().addingTimeInterval(60))
+            for (index, id) in ids.enumerated() {
+                let offset = CMTime(seconds: 1 + Double(index % 2) * 0.4, preferredTimescale: 600)
+                _ = await coordinator.sessions[id]?.player.seek(to: offset, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+            coordinator.restartAndPlay(ids)
+            try await Task.sleep(for: .milliseconds(500))
+            let times = ids.compactMap { id in
+                coordinator.sessions[id].map { $0.player.currentTime().seconds - $0.treatment.start }
+            }
+            precondition(times.count == ids.count && times.allSatisfy { $0 > 0.05 && $0 < 0.8 })
+            let spread = times.max()! - times.min()!
+            precondition(spread < 1.0 / 30)
+            precondition(ids.allSatisfy { coordinator.assignments[$0]?.paused == false && coordinator.assignments[$0]?.pauseUntil == nil })
+            print("Restarted playheads on", ids.count, "displays; difference in milliseconds:", spread * 1000)
+        }
         coordinator.setPaused(true, ids: [ids[0]])
         let session = coordinator.sessions[ids[0]]
         coordinator.setFraming("Fit", ids: [ids[0]])

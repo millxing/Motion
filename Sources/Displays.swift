@@ -159,6 +159,31 @@ final class DisplayCoordinator: NSObject {
         reconcile()
     }
 
+    func restartTargets(_ ids: [String]) -> [String] {
+        let visible = ids.filter { assignments[$0] != nil && assignments[$0]?.showsSystemWallpaper != true }
+        guard reasons.isEmpty, !ids.contains(where: isLoading),
+              visible.allSatisfy({ sessions[$0]?.player.currentItem?.status == .readyToPlay }) else { return [] }
+        return visible
+    }
+
+    func restartAndPlay(_ ids: [String]) {
+        let targets = restartTargets(ids)
+        guard !targets.isEmpty else { return }
+        // Anchor every playhead to the same host-clock instant, including clips with a trim start.
+        let startTime = CMClockGetTime(CMClockGetHostTimeClock()) + CMTime(value: 1, timescale: 4)
+        for id in targets {
+            guard let session = sessions[id] else { continue }
+            assignments[id]?.paused = false
+            assignments[id]?.pauseUntil = nil
+            scheduleResume(id)
+            session.player.automaticallyWaitsToMinimizeStalling = false
+            session.player.setRate(Float(session.treatment.speed),
+                                   time: CMTime(seconds: session.treatment.start, preferredTimescale: 60000),
+                                   atHostTime: startTime)
+        }
+        save()
+    }
+
     func setPaused(_ paused: Bool, ids: [String], until: Date? = nil) {
         for id in ids {
             assignments[id]?.paused = paused

@@ -80,6 +80,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             #selector(toggleWallpaper), "", enabled: !assigned.isEmpty)
         add("Choose Video…", #selector(choose), "o")
         add(ids.contains { coordinator.assignments[$0]?.paused == true } ? "Resume" : "Pause", #selector(togglePause), "p", enabled: hasVideo)
+        add(allDisplays ? "Restart and Play Together" : "Restart and Play",
+            #selector(restart), "", enabled: !coordinator.restartTargets(ids).isEmpty)
         let framing = NSMenu()
         let treatments = ids.compactMap { coordinator.sessions[$0]?.treatment }
         for (scale, title) in [("Fit", "Fit Entire Video"), ("Fill", "Fill Screen")] {
@@ -150,6 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let showSystem = !targets.contains { coordinator.assignments[$0]?.showsSystemWallpaper == true }
         coordinator.showSystemWallpaper(showSystem, ids: targets)
     }
+
+    @objc private func restart() { coordinator.restartAndPlay(targets) }
 
     @objc private func togglePause() {
         coordinator.setPaused(!targets.contains { coordinator.assignments[$0]?.paused == true }, ids: targets)

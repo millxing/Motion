@@ -41,3 +41,9 @@ The Release test suite passed. With a 16:9 fixture, the render test measured 440
 The menu offers Show System Wallpaper or Show Motion Wallpaper for the selected display or all assigned displays. Showing the system wallpaper closes Motion’s window and pauses the video. Switching back reuses the loaded player. The assignment records the choice so a hidden wallpaper stays hidden on restart. Choosing a new video explicitly shows that video.
 
 The Release suite passed. The two-display test checked the number of visible desktop windows after hiding one and then both, verified that wake kept the desktop hidden, checked playback position and manual pause, resumed a playing display independently and restored hidden assignments without launching players.
+
+## Motion 0.1.3 (4) — restart selected wallpapers together
+
+The menu restarts visible assigned videos at their individual trim points using a shared AVPlayer host-clock time. It clears manual and timed pauses for those videos. System suspension still applies. Hidden wallpapers stay hidden.
+
+The Release test suite passed. On two displays, the integration test deliberately offset the playheads before restarting them. It checked that elapsed playback times agreed within one 30 fps frame. A separate run with trim starts of 0 and 0.4 seconds also passed. These checks sample player time, not monitor scanout or long-term drift.
