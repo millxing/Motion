@@ -1,5 +1,7 @@
 # Motion
 
+[Download the latest signed and notarized installer](https://github.com/millxing/Motion/releases/latest) for Apple silicon Macs running macOS 26 or later.
+
 Motion plays a local video behind Finder icons. Open Motion, click the **Motion icon** in the menu bar, select a display, then choose **Choose Video…**. Playback starts muted. To sync two videos, select **All Displays**, reopen the menu and choose **Restart and Play Together**. Each visible video restarts at its trim point on the same clock. This also resumes manually paused videos. Use equal loop lengths and playback speeds if you want the videos to repeat together. Motion synchronizes the restart once. Choose **Video Framing → Fit Entire Video** to center the full picture with black bars. Choose **Fill Screen** to crop it to the display. Both commands reset zoom and pan for the selected display assignments. Choose **Show System Wallpaper** in the menu to reveal the macOS wallpaper on the selected display or all assigned displays. Choose **Show Motion Wallpaper** to bring the video back. The video pauses while hidden and keeps its position while the session stays loaded. Motion remembers the wallpaper choice across launches when restoration is enabled. **Quit Motion** also reveals the system wallpaper.
 
 ## Install and use
