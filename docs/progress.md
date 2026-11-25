@@ -1,0 +1,7 @@
+# Progress
+
+M0 passed. Built on arm64 macOS 27.2.1 (26B131), Xcode 27.0 (27A266a), SDK 27.0. Xcode was already installed. No dependencies installed. The deployment target is macOS 26. See architecture.md for the source audit.
+
+M1 passed its desktop gate on the M4 Max with two 3440 × 1440 displays. On the primary display Window Server listed Finder at −2147483603, Motion at −2147483622, and WindowManager background at −2147483624. Ableton Live was frontmost. The owner confirmed visible motion behind icons, icon selection, continued motion while using another app and restoration after Quit. The built bundle has LSUIElement enabled and starts with accessory activation policy.
+
+Scripts/test.sh built Motion, verified its signature and agent flag, generated a two-second H.264/AAC clip, decoded to an AVPlayerLayer, observed two loops and checked mute, pause, resume and rejection of a missing file. Scripts/inspect.swift sampled window order. The release scripts passed shell syntax checks only. Signing and notarization are pending.
