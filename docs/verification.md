@@ -4,9 +4,9 @@
 | --- | --- |
 | Video behind Finder, icon selection, use another app, quit | Owner passed all four on the first desktop build. Window Server ordering recorded in progress.md. |
 | M2 two displays and negative origins | Integration test created and restored sessions on both attached 3440 × 1440 displays. Inspect the physical image on both after changing arrangement. |
-| Disconnect and reconnect | Pending. Assign different clips. Disconnect one monitor, wait, reconnect and confirm its assignment returns once. Check the other monitor throughout. |
-| Real sleep/wake, lock/unlock, user switch | Pending. Pause one screen first. Confirm that screen stays paused after each transition. The integration test covers overlapping simulated sleep reasons. |
-| Multiple Spaces, fullscreen, Mission Control, Show Desktop, widgets, Stage Manager | Pending. Switch between a normal Space and a fullscreen app. Check ordering, focus and window count. No automatic coverage detector is enabled. |
+| Two-display assignment, unplug/reconnect, sleep/wake, switching Spaces with a fullscreen app | Owner confirmed all checks passed with the signed app on the M4 Max Mac Studio, with videos assigned to both screens and one paused. The owner reported no unexpected change in windows, focus or pause state. |
+| Lock/unlock and user switching | Pending. Pause one display before each transition and check both displays afterward. |
+| Mission Control, Show Desktop, widgets and Stage Manager | Pending. Check window order and focus in each mode. |
 | Library and editor, light and dark | Rendered representative content in both appearances. View captures show the sidebar, thumbnail, trim fields and settings controls. They omit the live video surface and native toolbar material. |
 | Resize, keyboard, VoiceOver, Increase Contrast, Reduce Motion | Native controls and no custom navigation animations. Check the full import, assign, edit and recovery flow interactively. |
 | Missing file / unsupported codec | Automated missing-file rejection passed. Move a referenced file and relaunch. Choose Relink File in its library inspector, then Set Wallpaper. |
