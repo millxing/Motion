@@ -9,6 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var libraryWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var container: ModelContainer?
+    private func mediaStore() throws -> ModelContainer {
+        if let container { return container }
+        let store = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self))
+        container = store
+        return store
+    }
+
     private var status: NSStatusItem?
     private let coordinator = DisplayCoordinator()
     private var selection: String?
@@ -54,13 +61,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let hasVideo = ids.contains { coordinator.sessions[$0] != nil }
         for id in ids {
             let title = coordinator.isLoading(id) ? "Loading Video…" : coordinator.errors[id] ?? coordinator.assignments[id]?.name ?? "No Video Selected"
-            menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false
+            let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            if let session = coordinator.sessions[id] {
+                let size = session.naturalSize
+                menu.addItem(withTitle: "\(Int(size.width)) × \(Int(size.height)) · " + session.formatLabel + (session.player.rate == 0 ? " · Paused" : " · Playing"), action: nil, keyEquivalent: "").isEnabled = false
+                if let error = session.looper.error ?? session.player.currentItem?.error {
+                    menu.addItem(withTitle: error.localizedDescription, action: nil, keyEquivalent: "").isEnabled = false
+                }
+            }
         }
         for reason in coordinator.reasons.sorted() {
             menu.addItem(withTitle: "Paused · " + reason, action: nil, keyEquivalent: "").isEnabled = false
         }
         add("Choose Video…", #selector(choose), "o")
         add(ids.contains { coordinator.assignments[$0]?.paused == true } ? "Resume" : "Pause", #selector(togglePause), "p", enabled: hasVideo)
+        let timed = NSMenu()
+        for minutes in [5, 15, 60] {
+            let item = timed.addItem(withTitle: "\(minutes) Minutes", action: #selector(timedPause(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = minutes
+        }
+        let pauseFor = menu.addItem(withTitle: "Pause For", action: nil, keyEquivalent: "")
+        pauseFor.submenu = timed
+        pauseFor.isEnabled = hasVideo
+        add("Previous Library Video", #selector(previousVideo), "[")
+        add("Next Library Video", #selector(nextVideo), "]")
         add(saved?.muted == false ? "Mute" : "Unmute", #selector(toggleMute), "m", enabled: coordinator.sessions[first] != nil)
         menu.addItem(.separator())
         add(coordinator.testDisplay == first ? "Show on Desktop" : "Show in Test Window", #selector(toggleWindow), "", enabled: !allDisplays && hasVideo)
@@ -116,6 +142,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let id = targets.first { coordinator.togglePresentation(id: id) }
     }
 
+    @objc private func timedPause(_ sender: NSMenuItem) {
+        coordinator.setPaused(true, ids: targets, until: Date().addingTimeInterval(Double(sender.tag) * 60))
+    }
+
+    @objc private func previousVideo() { step(-1) }
+    @objc private func nextVideo() { step(1) }
+
+    private func step(_ direction: Int) {
+        do {
+            let media = try mediaStore().mainContext.fetch(FetchDescriptor<Media>(sortBy: [SortDescriptor(\.name)]))
+            guard !media.isEmpty else { openLibrary(); return }
+            let name = targets.first.flatMap { coordinator.assignments[$0]?.name }
+            let current = media.firstIndex { (try? $0.url().lastPathComponent) == name }
+            let index = current.map { ($0 + direction + media.count) % media.count } ?? (direction > 0 ? 0 : media.count - 1)
+            let url = try media[index].url()
+            for id in targets { coordinator.load(url, id: id, treatment: media[index].treatment) }
+        } catch { NSAlert(error: error).runModal() }
+    }
+
     @objc private func setVolume(_ sender: NSMenuItem) {
         if let id = targets.first { coordinator.setVolume(Float(sender.tag)/100, id: id) }
     }
@@ -134,8 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func openLibrary() {
         do {
             if libraryWindow == nil {
-                let store = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self))
-                container = store
+                let store = try mediaStore()
                 libraryWindow = window("Library", NSSize(width: 920, height: 580), LibraryView(coordinator: coordinator).modelContainer(store))
             }
             NSApp.activate()

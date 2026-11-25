@@ -12,3 +12,5 @@ xcrun swiftc -swift-version 6 -parse-as-library Sources/Treatment.swift Sources/
 build/DisplayCheck build/fixtures/moving-bars.mp4
 xcrun swiftc -swift-version 6 -parse-as-library Sources/{MediaLibrary,Treatment,Wallpaper}.swift Tests/LibraryCheck.swift -o build/LibraryCheck
 build/LibraryCheck build/fixtures/moving-bars.mp4
+xcrun swiftc -swift-version 6 -parse-as-library Sources/{Treatment,Wallpaper}.swift Tests/RenderCheck.swift -o build/RenderCheck
+build/RenderCheck build/fixtures/moving-bars.mp4

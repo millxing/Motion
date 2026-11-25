@@ -18,7 +18,7 @@ struct AppearanceCheck {
             let mode = dark ? "dark" : "light"
             let views: [(String, AnyView, NSSize)] = [
                 ("library", AnyView(LibraryView(coordinator: coordinator).modelContainer(container)), NSSize(width: 920, height: 580)),
-                ("editor", AnyView(Editor(media: sample, apply: { _ in })), NSSize(width: 550, height: 740)),
+                ("editor", AnyView(Editor(media: sample, apply: { _, _ in })), NSSize(width: 550, height: 740)),
                 ("settings", AnyView(SettingsView(coordinator: coordinator)), NSSize(width: 510, height: 360))
             ]
             for (name, view, size) in views {
@@ -31,6 +31,7 @@ struct AppearanceCheck {
                 window.setFrameOrigin(NSPoint(x: -30000, y: 0))
                 window.orderBack(nil)
                 try await Task.sleep(for: .milliseconds(550))
+                print(name, mode, "toolbar items:", window.toolbar?.items.count ?? 0, "window size:", window.frame.size)
                 let content = host.view
                 content.layoutSubtreeIfNeeded()
                 guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw CocoaError(.fileWriteUnknown) }

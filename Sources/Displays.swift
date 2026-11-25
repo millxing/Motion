@@ -14,6 +14,7 @@ struct Assignment: Codable, Equatable {
     var name: String
     var treatment: Treatment?
     var volume: Float?
+    var pauseUntil: Date?
     var paused = false
     var muted = true
 }
@@ -24,6 +25,7 @@ final class DisplayCoordinator: NSObject {
     private(set) var assignments: [String: Assignment]
     private(set) var sessions: [String: Playback] = [:]
     private var windows: [String: Presentation] = [:]
+    private var pauseTimers: [String: Task<Void, Never>] = [:]
     private var pending: [String: Task<Void, Never>] = [:]
     private(set) var errors: [String: String] = [:]
     private(set) var reasons: Set<String> = []
@@ -86,6 +88,7 @@ final class DisplayCoordinator: NSObject {
         let active = Set(screens.map(\.id))
         for id in Set(sessions.keys).union(pending.keys).subtracting(active) { release(id) }
         for (id, screen) in screens {
+            scheduleResume(id)
             guard let saved = assignments[id] else { continue }
             if let session = sessions[id] {
                 if testDisplay != id { windows[id]?.window.setFrame(screen.frame, display: true) }
@@ -121,6 +124,7 @@ final class DisplayCoordinator: NSObject {
                 assignment?.treatment = chosen
                 if !restoring, let old = assignments[id] {
                     assignment?.paused = old.paused
+                    assignment?.pauseUntil = old.pauseUntil
                     assignment?.volume = old.volume
                 }
                 assignments[id] = assignment
@@ -136,12 +140,25 @@ final class DisplayCoordinator: NSObject {
         }
     }
 
-    func setPaused(_ paused: Bool, ids: [String]) {
+    func setPaused(_ paused: Bool, ids: [String], until: Date? = nil) {
         for id in ids {
             assignments[id]?.paused = paused
+            assignments[id]?.pauseUntil = paused ? until : nil
+            scheduleResume(id)
             if let session = sessions[id] { applyPolicy(id, session) }
         }
         save()
+    }
+
+    private func scheduleResume(_ id: String) {
+        pauseTimers.removeValue(forKey: id)?.cancel()
+        guard let end = assignments[id]?.pauseUntil else { return }
+        let delay = end.timeIntervalSinceNow
+        if delay <= 0 { setPaused(false, ids: [id]); return }
+        pauseTimers[id] = Task {
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            if assignments[id]?.pauseUntil == end { setPaused(false, ids: [id]) }
+        }
     }
 
     func setMuted(_ muted: Bool, id: String) {
@@ -183,6 +200,7 @@ final class DisplayCoordinator: NSObject {
     }
 
     private func release(_ id: String) {
+        pauseTimers.removeValue(forKey: id)?.cancel()
         pending.removeValue(forKey: id)?.cancel()
         windows.removeValue(forKey: id)?.close()
         sessions.removeValue(forKey: id)?.stop()

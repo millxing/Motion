@@ -12,3 +12,7 @@ AppKit owns the status menu and desktop window. AVFoundation decodes local files
 - [kageroumado/phosphene at d106a836](https://github.com/kageroumado/phosphene/tree/d106a8360933f6ed9f3bdd06a5a0feb58cefc8a2). License metadata MIT. Experimental integration reference. No baseline implementation reused.
 
 Implementation is original. No reference code or media was included. Apple API references: [looping](https://developer.apple.com/documentation/avfoundation/avplayerlooper) and [mouse transparency](https://developer.apple.com/documentation/appkit/nswindow/ignoresmouseevents).
+
+The coordinator owns players, loopers, presentation windows and pending loads per Core Graphics display UUID. A versioned UserDefaults payload keeps reference bookmarks, pause state, volume and applied treatments. SwiftData schema 1.0 stores library entries and their saved treatment. Managed media lives under Application Support/Motion/Media. Generated JPEGs live in Caches/Motion/Thumbnails. The build requests no sandbox entitlements.
+
+SwiftUI hosts Library, Editor and Settings in AppKit windows. An AVPlayerLayer in VideoCanvas draws both the editor preview and desktop playback. Core Image filters run in an AVVideoComposition only when the treatment requests color, dimming or blur. A full custom frame renderer has no measured justification in this build.

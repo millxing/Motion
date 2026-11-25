@@ -8,6 +8,7 @@ final class Playback {
 
     let treatment: Treatment
     let naturalSize: CGSize
+    let formatLabel: String
 
     init(url: URL, treatment: Treatment = Treatment()) async throws {
         self.treatment = treatment
@@ -18,6 +19,11 @@ final class Playback {
             throw CocoaError(.fileReadCorruptFile)
         }
         player.isMuted = true
+        let format = try await track.load(.formatDescriptions).first
+        let code = format.map { CMFormatDescriptionGetMediaSubType($0) } ?? 0
+        let codec = String(bytes: [24,16,8,0].map { UInt8(truncatingIfNeeded: code >> $0) }, encoding: .ascii) ?? "Unknown"
+        let fps = try await track.load(.nominalFrameRate)
+        formatLabel = String(format: "%@ · %.2f fps", codec, fps)
         let oriented = try await track.load(.naturalSize).applying(track.load(.preferredTransform))
         naturalSize = CGSize(width: abs(oriented.width), height: abs(oriented.height))
         let range = try await treatment.range(duration: asset.load(.duration).seconds)
@@ -47,6 +53,7 @@ final class DesktopWindow: NSWindow {
 final class VideoCanvas: NSView {
     let video: AVPlayerLayer
     let session: Playback
+    var targetPixels: CGSize? { didSet { needsLayout = true } }
 
     init(_ session: Playback) {
         self.session = session
@@ -68,7 +75,8 @@ final class VideoCanvas: NSView {
         guard size.width > 0, size.height > 0 else { return }
         let sx = bounds.width / size.width
         let sy = bounds.height / size.height
-        let factor = t.scale == "Original" ? 1 / (window?.backingScaleFactor ?? 1) : t.scale == "Fit" ? min(sx, sy) : max(sx, sy)
+        let original = targetPixels.map { bounds.width / max(1, $0.width) } ?? (1 / (window?.backingScaleFactor ?? 1))
+        let factor = t.scale == "Original" ? original : t.scale == "Fit" ? min(sx, sy) : max(sx, sy)
         let width = (t.scale == "Stretch" ? bounds.width : size.width * factor) * t.zoom
         let height = (t.scale == "Stretch" ? bounds.height : size.height * factor) * t.zoom
         CATransaction.begin()

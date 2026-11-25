@@ -18,4 +18,7 @@ ditto "$out/export/Motion.app" "$out/image/Motion.app"
 codesign --verify --deep --strict "$out/image/Motion.app"
 ln -s /Applications "$out/image/Applications"
 hdiutil create -quiet -volname Motion -srcfolder "$out/image" -format UDZO "$out/Motion.dmg"
+identity=$(codesign -dvv "$out/image/Motion.app" 2>&1 | sed -n 's/^Authority=\(Developer ID Application:.*\)/\1/p' | head -1)
+test -n "$identity"
+codesign --force --timestamp --sign "$identity" "$out/Motion.dmg"
 echo "$out/Motion.dmg"

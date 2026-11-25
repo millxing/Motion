@@ -83,11 +83,11 @@ struct LibraryView: View {
         .onChange(of: section) { selection.removeAll() }
         .dropDestination(for: URL.self) { urls, _ in add(urls); return true }
         .sheet(item: $editor) { media in
-            Editor(media: media) { treatment in
+            Editor(media: media) { treatment, displayID in
                 media.preset = try JSONEncoder().encode(treatment)
                 try context.save()
                 let url = try media.url()
-                for (id, assignment) in coordinator.assignments where sameSource(assignment, url) {
+                for (id, assignment) in coordinator.assignments where id == displayID && sameSource(assignment, url) {
                     coordinator.load(url, id: id, restoring: false, treatment: treatment)
                 }
             }
