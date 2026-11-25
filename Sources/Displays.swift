@@ -1,0 +1,180 @@
+import AppKit
+import AVFoundation
+
+extension NSScreen {
+    var motionID: String? {
+        guard let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String
+    }
+}
+
+struct Assignment: Codable, Equatable {
+    var bookmark: Data
+    var name: String
+    var paused = false
+    var muted = true
+}
+
+@MainActor
+final class DisplayCoordinator: NSObject {
+    private let defaults: UserDefaults
+    private(set) var assignments: [String: Assignment]
+    private(set) var sessions: [String: Playback] = [:]
+    private var windows: [String: Presentation] = [:]
+    private var pending: [String: Task<Void, Never>] = [:]
+    private(set) var errors: [String: String] = [:]
+    private(set) var reasons: Set<String> = []
+    private(set) var testDisplay: String?
+    var screens: [(id: String, screen: NSScreen)] {
+        NSScreen.screens.compactMap { screen in screen.motionID.map { ($0, screen) } }
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        assignments = defaults.data(forKey: "assignments.v1").flatMap {
+            try? JSONDecoder().decode([String: Assignment].self, from: $0)
+        } ?? [:]
+        super.init()
+    }
+
+    func start() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
+                     NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspace.addObserver(self, selector: #selector(event(_:)), name: name, object: nil)
+        }
+        let center = NotificationCenter.default
+        for name in [NSApplication.didChangeScreenParametersNotification, .NSProcessInfoPowerStateDidChange,
+                     ProcessInfo.thermalStateDidChangeNotification] {
+            center.addObserver(self, selector: #selector(event(_:)), name: name, object: nil)
+        }
+        updatePower()
+        reconcile()
+    }
+
+    @objc private func event(_ note: Notification) {
+        switch note.name {
+        case NSWorkspace.willSleepNotification: reasons.insert("System asleep")
+        case NSWorkspace.didWakeNotification: reasons.remove("System asleep")
+        case NSWorkspace.screensDidSleepNotification: reasons.insert("Displays asleep")
+        case NSWorkspace.screensDidWakeNotification: reasons.remove("Displays asleep")
+        case NSWorkspace.sessionDidResignActiveNotification: reasons.insert("Session inactive")
+        case NSWorkspace.sessionDidBecomeActiveNotification: reasons.remove("Session inactive")
+        default: break
+        }
+        updatePower()
+        reconcile()
+    }
+
+    private func updatePower() {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { reasons.insert("Low Power Mode") }
+        else { reasons.remove("Low Power Mode") }
+        switch ProcessInfo.processInfo.thermalState {
+        case .serious, .critical: reasons.insert("Thermal pressure")
+        case .nominal: reasons.remove("Thermal pressure")
+        default: break
+        }
+    }
+
+    func reconcile() {
+        let active = Set(screens.map(\.id))
+        for id in Set(sessions.keys).union(pending.keys).subtracting(active) { release(id) }
+        for (id, screen) in screens {
+            guard let saved = assignments[id] else { continue }
+            if let session = sessions[id] {
+                if testDisplay != id { windows[id]?.window.setFrame(screen.frame, display: true) }
+                applyPolicy(id, session)
+            } else if pending[id] == nil {
+                do {
+                    var stale = false
+                    let url = try URL(resolvingBookmarkData: saved.bookmark, options: [.withoutUI, .withoutMounting],
+                                      relativeTo: nil, bookmarkDataIsStale: &stale)
+                    load(url, id: id, restoring: true)
+                } catch { errors[id] = "File unavailable. Choose the video again." }
+            }
+        }
+    }
+
+    func load(_ url: URL, id: String, restoring: Bool = false) {
+        pending[id]?.cancel()
+        errors[id] = nil
+        pending[id] = Task {
+            do {
+                let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+                let session = try await Playback(url: url)
+                guard !Task.isCancelled, let screen = screens.first(where: { $0.id == id })?.screen else {
+                    session.stop()
+                    return
+                }
+                windows[id]?.close()
+                sessions[id]?.stop()
+                var assignment = restoring ? assignments[id] : nil
+                assignment = assignment ?? Assignment(bookmark: bookmark, name: url.lastPathComponent)
+                assignment?.bookmark = bookmark
+                assignments[id] = assignment
+                sessions[id] = session
+                windows[id] = Presentation(screen: screen, playback: session, testWindow: testDisplay == id)
+                applyPolicy(id, session)
+                save()
+            } catch {
+                guard !Task.isCancelled else { return }
+                errors[id] = "Couldn’t open " + url.lastPathComponent + ". Choose another video."
+            }
+            pending[id] = nil
+        }
+    }
+
+    func setPaused(_ paused: Bool, ids: [String]) {
+        for id in ids {
+            assignments[id]?.paused = paused
+            if let session = sessions[id] { applyPolicy(id, session) }
+        }
+        save()
+    }
+
+    func setMuted(_ muted: Bool, id: String) {
+        for key in Array(assignments.keys) where key == id || !muted {
+            assignments[key]?.muted = key == id ? muted : true
+            if let session = sessions[key] { applyPolicy(key, session) }
+        }
+        save()
+    }
+
+    func togglePresentation(id: String) {
+        let previous = testDisplay
+        testDisplay = previous == id ? nil : id
+        for (key, screen) in screens where key == previous || key == testDisplay {
+            guard let session = sessions[key] else { continue }
+            windows[key]?.close()
+            windows[key] = Presentation(screen: screen, playback: session, testWindow: key == testDisplay)
+        }
+    }
+
+    func isLoading(_ id: String) -> Bool { pending[id] != nil }
+
+    private func applyPolicy(_ id: String, _ session: Playback) {
+        guard let assignment = assignments[id] else { return }
+        session.player.isMuted = assignment.muted
+        if assignment.paused || !reasons.isEmpty { session.player.pause() }
+        else { session.player.play() }
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(assignments) { defaults.set(data, forKey: "assignments.v1") }
+    }
+
+    private func release(_ id: String) {
+        pending.removeValue(forKey: id)?.cancel()
+        windows.removeValue(forKey: id)?.close()
+        sessions.removeValue(forKey: id)?.stop()
+        if testDisplay == id { testDisplay = nil }
+    }
+
+    func stop() {
+        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        for id in Set(sessions.keys).union(pending.keys) { release(id) }
+    }
+}
