@@ -76,6 +76,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         add("Choose Video…", #selector(choose), "o")
         add(ids.contains { coordinator.assignments[$0]?.paused == true } ? "Resume" : "Pause", #selector(togglePause), "p", enabled: hasVideo)
+        let framing = NSMenu()
+        let treatments = ids.compactMap { coordinator.sessions[$0]?.treatment }
+        for (scale, title) in [("Fit", "Fit Entire Video"), ("Fill", "Fill Screen")] {
+            let item = framing.addItem(withTitle: title, action: #selector(setFraming(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = scale
+            let matches = treatments.filter { $0.scale == scale && $0.zoom == 1 && $0.horizontal == 0 && $0.vertical == 0 }.count
+            if matches > 0 { item.state = matches == treatments.count ? .on : .mixed }
+        }
+        let frameItem = menu.addItem(withTitle: "Video Framing", action: nil, keyEquivalent: "")
+        frameItem.submenu = framing
+        frameItem.isEnabled = hasVideo && !ids.contains(where: coordinator.isLoading)
         let timed = NSMenu()
         for minutes in [5, 15, 60] {
             let item = timed.addItem(withTitle: "\(minutes) Minutes", action: #selector(timedPause(_:)), keyEquivalent: "")
@@ -159,6 +171,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let url = try media[index].url()
             for id in targets { coordinator.load(url, id: id, treatment: media[index].treatment) }
         } catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc private func setFraming(_ sender: NSMenuItem) {
+        if let scale = sender.representedObject as? String { coordinator.setFraming(scale, ids: targets) }
     }
 
     @objc private func setVolume(_ sender: NSMenuItem) {

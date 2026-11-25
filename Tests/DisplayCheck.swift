@@ -17,6 +17,11 @@ struct DisplayCheck {
         for id in ids { coordinator.load(url, id: id) }
         try await waitForSessions(coordinator, ids.count)
         coordinator.setPaused(true, ids: [ids[0]])
+        let session = coordinator.sessions[ids[0]]
+        coordinator.setFraming("Fit", ids: [ids[0]])
+        precondition(coordinator.sessions[ids[0]] === session && session?.player.rate == 0)
+        precondition(session?.treatment.scale == "Fit")
+        if ids.count > 1 { precondition(coordinator.sessions[ids[1]]?.treatment.scale == "Fill") }
         let events = NSWorkspace.shared.notificationCenter
         events.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         events.post(name: NSWorkspace.willSleepNotification, object: nil)
@@ -30,6 +35,7 @@ struct DisplayCheck {
         restored.start()
         defer { restored.stop() }
         try await waitForSessions(restored, ids.count)
+        precondition(restored.sessions[ids[0]]?.treatment.scale == "Fit")
         precondition(restored.assignments[ids[0]]?.paused == true)
         precondition(restored.sessions[ids[0]]?.player.rate == 0)
         if ids.count > 1 {

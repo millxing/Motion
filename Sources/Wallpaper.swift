@@ -6,7 +6,7 @@ final class Playback {
     let player = AVQueuePlayer()
     let looper: AVPlayerLooper
 
-    let treatment: Treatment
+    private(set) var treatment: Treatment
     let naturalSize: CGSize
     let formatLabel: String
 
@@ -34,6 +34,13 @@ final class Playback {
             })
         }
         looper = AVPlayerLooper(player: player, templateItem: item, timeRange: range)
+    }
+
+    func centerFrame(scale: String) {
+        treatment.scale = scale
+        treatment.zoom = 1
+        treatment.horizontal = 0
+        treatment.vertical = 0
     }
 
     func stop() {

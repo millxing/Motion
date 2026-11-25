@@ -29,3 +29,9 @@ The library, editor, settings, desktop and policy implementation are under Sourc
 Final checks included CONFIGURATION=Release Scripts/test.sh, Scripts/appearance.sh, Scripts/extra-fixtures.sh, Scripts/benchmark.sh, the 150-cycle stress check, Scripts/package.sh with a configured profile, Scripts/notarize.sh and Scripts/verify.sh. The first extracted-app assessment found a missing standalone staple. Packaging now submits the app before the disk image. The repeated assessment passed.
 
 Remaining release work is the manual matrix in verification.md. The package is suitable for personal testing. Friend-release acceptance still depends on the open hardware and visual checks. Additional limitations include original-only profiles, no general window-coverage pause detection, no fallback poster for a missing asset, and no measured decoder-energy or dropped-frame figures.
+
+## Motion 0.1.1 (2) — menu bar video framing
+
+Video Framing applies Fit Entire Video or Fill Screen to the selected display or all active displays. It centers the video at 1× zoom and updates the existing player layer while preserving playback position and pause state. Motion saves the choice with each display assignment.
+
+The Release test suite passed. With a 16:9 fixture, the render test measured 440-pixel side bars on a 3440 × 1440 canvas and 152-pixel top and bottom bars on a 1280 × 1024 canvas. The two-display integration test changed the paused display to Fit, checked that the second display kept Fill, and restored the first display's Fit selection after restart.

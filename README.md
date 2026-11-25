@@ -1,6 +1,6 @@
 # Motion
 
-Motion plays a local video behind Finder icons. Open Motion, click the **play rectangle** in the menu bar, select a display, then choose **Choose Video…**. Playback starts muted. **Quit Motion** reveals the system wallpaper.
+Motion plays a local video behind Finder icons. Open Motion, click the **play rectangle** in the menu bar, select a display, then choose **Choose Video…**. Playback starts muted. Choose **Video Framing → Fit Entire Video** to center the full picture with black bars. Choose **Fill Screen** to crop it to the display. Both commands reset zoom and pan for the selected display assignments. **Quit Motion** reveals the system wallpaper.
 
 ## Install and use
 

@@ -169,6 +169,16 @@ final class DisplayCoordinator: NSObject {
         save()
     }
 
+    func setFraming(_ scale: String, ids: [String]) {
+        for id in ids {
+            guard let session = sessions[id], pending[id] == nil else { continue }
+            session.centerFrame(scale: scale)
+            assignments[id]?.treatment = session.treatment
+            windows[id]?.window.contentView?.needsLayout = true
+        }
+        save()
+    }
+
     func setVolume(_ volume: Float, id: String) {
         assignments[id]?.volume = volume
         sessions[id]?.player.volume = volume

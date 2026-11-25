@@ -41,6 +41,10 @@ struct RenderCheck {
         desktop.layout()
         let scaled = preview.video.frame.applying(CGAffineTransform(scaleX: 8, y: 8))
         precondition(scaled == desktop.video.frame)
+        precondition(desktop.video.frame == CGRect(x: 440, y: 0, width: 2560, height: 1440))
+        desktop.frame.size = CGSize(width: 1280, height: 1024)
+        desktop.layout()
+        precondition(desktop.video.frame == CGRect(x: 0, y: 152, width: 1280, height: 720))
         print("Passed: decoded SDR frame dimmed from", before, "to", after, "aggregate RGB. Preview framing matches 3440 × 1440 output.")
     }
 }
