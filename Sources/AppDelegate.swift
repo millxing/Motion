@@ -64,6 +64,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let title = coordinator.isLoading(id) ? "Loading Video…" : coordinator.errors[id] ?? coordinator.assignments[id]?.name ?? "No Video Selected"
             let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
             item.isEnabled = false
+            if let playlist = coordinator.playlistName(id) {
+                menu.addItem(withTitle: "Playlist: \(playlist)", action: nil, keyEquivalent: "").isEnabled = false
+            }
             if let session = coordinator.sessions[id] {
                 let size = session.naturalSize
                 menu.addItem(withTitle: "\(Int(size.width)) × \(Int(size.height)) · " + session.formatLabel + (session.player.rate == 0 ? " · Paused" : " · Playing"), action: nil, keyEquivalent: "").isEnabled = false
@@ -104,8 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pauseFor = menu.addItem(withTitle: "Pause For", action: nil, keyEquivalent: "")
         pauseFor.submenu = timed
         pauseFor.isEnabled = hasVideo
-        add("Previous Library Video", #selector(previousVideo))
-        add("Next Library Video", #selector(nextVideo))
+        let hasPlaylist = ids.contains { coordinator.playlistName($0) != nil }
+        add(hasPlaylist ? "Previous Playlist Video" : "Previous Library Video", #selector(previousVideo))
+        add(hasPlaylist ? "Next Playlist Video" : "Next Library Video", #selector(nextVideo))
+        if hasPlaylist { add("Stop Playlist", #selector(stopPlaylist)) }
         add(saved?.muted == false ? "Mute" : "Unmute", #selector(toggleMute), enabled: coordinator.sessions[first] != nil)
         menu.addItem(.separator())
         add(coordinator.testDisplay == first ? "Show on Desktop" : "Show in Test Window", #selector(toggleWindow), enabled: !allDisplays && hasVideo && saved?.showsSystemWallpaper != true)
@@ -179,16 +184,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func previousVideo() { step(-1) }
     @objc private func nextVideo() { step(1) }
+    @objc private func stopPlaylist() { coordinator.stopPlaylists(targets) }
 
     private func step(_ direction: Int) {
+        let ids = targets
+        if ids.contains(where: { coordinator.playlistName($0) != nil }) {
+            coordinator.stepPlaylists(ids, by: direction)
+            return
+        }
         do {
             let media = try mediaStore().mainContext.fetch(FetchDescriptor<Media>(sortBy: [SortDescriptor(\.name)]))
             guard !media.isEmpty else { openLibrary(); return }
-            let name = targets.first.flatMap { coordinator.assignments[$0]?.name }
+            let name = ids.first.flatMap { coordinator.assignments[$0]?.name }
             let current = media.firstIndex { (try? $0.url().lastPathComponent) == name }
             let index = current.map { ($0 + direction + media.count) % media.count } ?? (direction > 0 ? 0 : media.count - 1)
             let url = try media[index].url()
-            for id in targets { coordinator.load(url, id: id, treatment: media[index].treatment) }
+            for id in ids { coordinator.load(url, id: id, treatment: media[index].treatment) }
         } catch { NSAlert(error: error).runModal() }
     }
 

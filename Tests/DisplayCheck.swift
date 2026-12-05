@@ -95,6 +95,68 @@ struct DisplayCheck {
             precondition(restored.sessions[ids[1]]?.player.isMuted == false)
         }
         print("Passed: assigned and restored", ids.count, "displays, retained manual pause, composed sleep reasons and released sessions.")
+        try await checkPlaylist(restored, id: ids[0], source: url)
+    }
+
+    @MainActor static func checkPlaylist(_ coordinator: DisplayCoordinator, id: String, source: URL) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appending(path: "first.mp4")
+        let second = folder.appending(path: "second.mp4")
+        try FileManager.default.copyItem(at: source, to: first)
+        try FileManager.default.copyItem(at: source, to: second)
+
+        let firstID = UUID(), missingID = UUID(), secondID = UUID()
+        var trim = Treatment()
+        trim.start = 0.2
+        trim.end = 1.1
+        trim.speed = 1.5
+        let savedTrim = trim
+        coordinator.setMuted(false, id: id)
+        coordinator.setVolume(0.25, id: id)
+        coordinator.playPlaylist([firstID, missingID, secondID], name: "Test", ids: [id]) { entry in
+            if entry == firstID { return (first, savedTrim) }
+            if entry == secondID { return (second, Treatment()) }
+            return (folder.appending(path: "missing.mp4"), Treatment())
+        }
+        func waitForVideo(_ url: URL) async throws {
+            for _ in 0..<150 {
+                if coordinator.assignments[id]?.name == url.lastPathComponent && !coordinator.isLoading(id) { return }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            throw NSError(domain: "Playlist check", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                "Expected \(url.lastPathComponent), got \(coordinator.assignments[id]?.name ?? "no video")."])
+        }
+
+        try await waitForVideo(first)
+        precondition(coordinator.sessions[id]?.treatment == savedTrim)
+        try await Task.sleep(for: .milliseconds(750))
+        precondition(coordinator.assignments[id]?.name == first.lastPathComponent)
+        precondition(coordinator.sessions[id]?.player.rate == 0)
+
+        coordinator.stepPlaylists([id], by: -1)
+        try await waitForVideo(second)
+        coordinator.stepPlaylists([id], by: 1)
+        try await waitForVideo(first)
+        guard coordinator.reasons.isEmpty else {
+            throw NSError(domain: "Playlist check", code: 2, userInfo: [NSLocalizedDescriptionKey:
+                "Automatic playback is paused by \(coordinator.reasons.sorted().joined(separator: ", "))."])
+        }
+        coordinator.setPaused(false, ids: [id])
+        try await waitForVideo(second)
+        precondition(coordinator.sessions[id]?.player.isMuted == false && coordinator.sessions[id]?.player.volume == 0.25)
+
+        coordinator.showSystemWallpaper(true, ids: [id])
+        try await Task.sleep(for: .milliseconds(2200))
+        precondition(coordinator.assignments[id]?.name == second.lastPathComponent)
+        coordinator.showSystemWallpaper(false, ids: [id])
+        try await waitForVideo(first)
+        let session = coordinator.sessions[id]
+        coordinator.stopPlaylists([id])
+        try await Task.sleep(for: .milliseconds(750))
+        precondition(coordinator.playlistName(id) == nil && coordinator.sessions[id] === session)
+        print("Passed: playlist advances at the trim boundary, skips a missing file, wraps, respects pause and visibility, and keeps looping after Stop Playlist.")
     }
 
     @MainActor static func waitForSessions(_ coordinator: DisplayCoordinator, _ count: Int) async throws {

@@ -77,6 +77,14 @@ struct LibraryView: View {
                     Text("Duration").tag(true)
                 }
             }
+            Menu("Play Playlist") {
+                ForEach(Array(coordinator.screens.enumerated()), id: \.element.id) { index, entry in
+                    Button("Display \(index + 1) · \(entry.screen.localizedName)") { playPlaylist([entry.id]) }
+                }
+                Button("All Displays") { playPlaylist(coordinator.screens.map(\.id)) }
+            }
+            .disabled(filtered.count < 2 || coordinator.screens.isEmpty)
+            .help("Play the videos shown in order. A playlist needs at least two videos.")
             Button("Remove", systemImage: "minus") { confirmRemove = true }.disabled(selected.isEmpty)
             if busy { ProgressView().controlSize(.small) }
         }
@@ -88,7 +96,7 @@ struct LibraryView: View {
                 try context.save()
                 let url = try media.url()
                 for (id, assignment) in coordinator.assignments where id == displayID && sameSource(assignment, url) {
-                    coordinator.load(url, id: id, restoring: false, treatment: treatment)
+                    coordinator.load(url, id: id, treatment: treatment, keepingPlaylist: true)
                 }
             }
         }
@@ -134,6 +142,18 @@ struct LibraryView: View {
     private func assign(_ media: Media, _ ids: [String]) {
         do { let url = try media.url(); for id in ids { coordinator.load(url, id: id, treatment: media.treatment) } }
         catch { self.error = "Choose Relink File to locate this video." }
+    }
+
+    private func playPlaylist(_ ids: [String]) {
+        let sectionName = section ?? "All Videos"
+        let name = sectionName.hasPrefix("collection/") ? String(sectionName.dropFirst("collection/".count)) : sectionName
+        let playlistName = search.isEmpty ? name : "\(name) · \(search)"
+        coordinator.playPlaylist(filtered.map(\.id), name: playlistName, ids: ids) { [context] id in
+            var request = FetchDescriptor<Media>(predicate: #Predicate { $0.id == id })
+            request.fetchLimit = 1
+            guard let media = try context.fetch(request).first else { return nil }
+            return (try media.url(), media.treatment)
+        }
     }
 
     private func relink(_ media: Media) {

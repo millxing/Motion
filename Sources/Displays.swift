@@ -22,12 +22,24 @@ struct Assignment: Codable, Equatable {
 
 @MainActor
 final class DisplayCoordinator: NSObject {
+    private struct Playlist {
+        let name: String
+        let entries: [UUID]
+        let resolve: @MainActor (UUID) throws -> (url: URL, treatment: Treatment)?
+        var index: Int?
+    }
+
+    private enum LoadMode { case restore, manual, playlist, automaticPlaylist }
+
     private let defaults: UserDefaults
     private(set) var assignments: [String: Assignment]
     private(set) var sessions: [String: Playback] = [:]
     private var windows: [String: Presentation] = [:]
     private var pauseTimers: [String: Task<Void, Never>] = [:]
     private var pending: [String: Task<Void, Never>] = [:]
+    private var playlists: [String: Playlist] = [:]
+    private var playlistLoads: Set<String> = []
+    private var loopObservers: [String: NSKeyValueObservation] = [:]
     private(set) var errors: [String: String] = [:]
     private(set) var reasons: Set<String> = []
     private(set) var testDisplay: String?
@@ -109,47 +121,144 @@ final class DisplayCoordinator: NSObject {
         }
     }
 
-    func load(_ url: URL, id: String, restoring: Bool = false, treatment: Treatment = Treatment()) {
-        pending[id]?.cancel()
+    func load(_ url: URL, id: String, restoring: Bool = false, treatment: Treatment = Treatment(),
+              keepingPlaylist: Bool = false) {
+        if !restoring && !keepingPlaylist { stopPlaylists([id]) }
+        cancelLoad(id)
         errors[id] = nil
         pending[id] = Task {
+            defer { if !Task.isCancelled { pending[id] = nil } }
             do {
-                let bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
-                let chosen = restoring ? assignments[id]?.treatment ?? Treatment() : treatment
-                let session = try await Playback(url: url, treatment: chosen)
-                guard !Task.isCancelled, let screen = screens.first(where: { $0.id == id })?.screen else {
-                    session.stop()
-                    return
-                }
-                windows[id]?.close()
-                sessions[id]?.stop()
-                var assignment = restoring ? assignments[id] : nil
-                assignment = assignment ?? Assignment(bookmark: bookmark, name: url.lastPathComponent)
-                assignment?.bookmark = bookmark
-                assignment?.treatment = chosen
-                if !restoring, let old = assignments[id] {
-                    assignment?.paused = old.paused
-                    assignment?.pauseUntil = old.pauseUntil
-                    assignment?.volume = old.volume
-                }
-                assignments[id] = assignment
-                sessions[id] = session
-                windows[id] = Presentation(screen: screen, playback: session, testWindow: testDisplay == id)
-                applyPolicy(id, session)
-                save()
+                try await replacePlayback(url, id: id, treatment: treatment, mode: restoring ? .restore : .manual)
+            } catch is CancellationError {
+                return
             } catch {
                 guard !Task.isCancelled else { return }
                 errors[id] = "Couldn’t open " + url.lastPathComponent + ". Choose another video."
             }
-            pending[id] = nil
         }
+    }
+
+    func playPlaylist(_ entries: [UUID], name: String, ids: [String],
+                      resolve: @escaping @MainActor (UUID) throws -> (url: URL, treatment: Treatment)?) {
+        guard entries.count > 1 else { return }
+        stopPlaylists(ids)
+        for id in ids {
+            playlists[id] = Playlist(name: name, entries: entries, resolve: resolve)
+            advancePlaylist(id, by: 1)
+        }
+    }
+
+    func playlistName(_ id: String) -> String? { playlists[id]?.name }
+
+    func stepPlaylists(_ ids: [String], by direction: Int) {
+        for id in ids where playlists[id] != nil { advancePlaylist(id, by: direction) }
+    }
+
+    func stopPlaylists(_ ids: [String]) {
+        for id in ids {
+            playlists[id] = nil
+            loopObservers[id] = nil
+            if playlistLoads.contains(id) { cancelLoad(id) }
+        }
+    }
+
+    private func cancelLoad(_ id: String) {
+        pending.removeValue(forKey: id)?.cancel()
+        playlistLoads.remove(id)
+    }
+
+    private func canAdvancePlaylist(_ id: String) -> Bool {
+        reasons.isEmpty && assignments[id]?.paused == false && assignments[id]?.showsSystemWallpaper != true
+    }
+
+    private func observePlaylistLoop(_ id: String, session: Playback) {
+        guard playlists[id] != nil else { return }
+        loopObservers[id] = session.looper.observe(\.loopCount, options: [.old, .new]) { @Sendable [weak self, weak session] _, change in
+            guard let old = change.oldValue, let new = change.newValue, new > old else { return }
+            Task { @MainActor in
+                guard let self, let session, self.sessions[id] === session,
+                      self.pending[id] == nil, self.canAdvancePlaylist(id) else { return }
+                self.advancePlaylist(id, by: 1, automatic: true)
+            }
+        }
+    }
+
+    private func advancePlaylist(_ id: String, by direction: Int, automatic: Bool = false) {
+        guard let playlist = playlists[id] else { return }
+        cancelLoad(id)
+        errors[id] = nil
+        playlistLoads.insert(id)
+        pending[id] = Task {
+            defer {
+                if !Task.isCancelled {
+                    pending[id] = nil
+                    playlistLoads.remove(id)
+                }
+            }
+            let count = playlist.entries.count
+            var index = playlist.index ?? (direction > 0 ? count - 1 : 0)
+            let attempts = playlist.index == nil ? count : count - 1
+            for _ in 0..<attempts {
+                index = (index + direction + count) % count
+                do {
+                    try Task.checkCancellation()
+                    guard let clip = try playlist.resolve(playlist.entries[index]) else { continue }
+                    try await replacePlayback(clip.url, id: id, treatment: clip.treatment,
+                                              mode: automatic ? .automaticPlaylist : .playlist)
+                    playlists[id]?.index = index
+                    return
+                } catch is CancellationError {
+                    return
+                } catch {
+                    continue
+                }
+            }
+            guard !Task.isCancelled else { return }
+            playlists[id] = nil
+            loopObservers[id] = nil
+            errors[id] = "No other playlist videos could be opened. Check their files in Library."
+        }
+    }
+
+    private func replacePlayback(_ url: URL, id: String, treatment: Treatment, mode: LoadMode) async throws {
+        let bookmark = try url.bookmarkData()
+        let previous = assignments[id]
+        let chosen = mode == .restore ? previous?.treatment ?? Treatment() : treatment
+        let session = try await Playback(url: url, treatment: chosen)
+        guard !Task.isCancelled, let screen = screens.first(where: { $0.id == id })?.screen,
+              mode != .automaticPlaylist || canAdvancePlaylist(id) else {
+            session.stop()
+            throw CancellationError()
+        }
+        loopObservers[id] = nil
+        windows[id]?.close()
+        sessions[id]?.stop()
+        // Read the display settings again in case a control changed during the load.
+        let current = assignments[id]
+        var assignment = (mode == .restore ? current : nil) ?? Assignment(bookmark: bookmark, name: url.lastPathComponent)
+        assignment.bookmark = bookmark
+        assignment.treatment = chosen
+        if let current {
+            assignment.paused = current.paused
+            assignment.pauseUntil = current.pauseUntil
+            assignment.volume = current.volume
+            if mode != .manual { assignment.muted = current.muted }
+        }
+        assignments[id] = assignment
+        sessions[id] = session
+        windows[id] = Presentation(screen: screen, playback: session, testWindow: testDisplay == id)
+        observePlaylistLoop(id, session: session)
+        applyPolicy(id, session)
+        save()
     }
 
     func showSystemWallpaper(_ show: Bool, ids: [String]) {
         for id in ids where assignments[id] != nil {
             assignments[id]?.showsSystemWallpaper = show
             if show {
-                pending.removeValue(forKey: id)?.cancel()
+                cancelLoad(id)
+                if playlists[id]?.index == nil { stopPlaylists([id]) }
                 sessions[id]?.player.pause()
                 windows.removeValue(forKey: id)?.close()
                 if testDisplay == id { testDisplay = nil }
@@ -256,7 +365,9 @@ final class DisplayCoordinator: NSObject {
 
     private func release(_ id: String) {
         pauseTimers.removeValue(forKey: id)?.cancel()
-        pending.removeValue(forKey: id)?.cancel()
+        cancelLoad(id)
+        loopObservers[id] = nil
+        if playlists[id]?.index == nil { playlists[id] = nil }
         windows.removeValue(forKey: id)?.close()
         sessions.removeValue(forKey: id)?.stop()
         if testDisplay == id { testDisplay = nil }
@@ -265,6 +376,7 @@ final class DisplayCoordinator: NSObject {
     func stop() {
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        stopPlaylists(Array(playlists.keys))
         for id in Set(sessions.keys).union(pending.keys) { release(id) }
     }
 }

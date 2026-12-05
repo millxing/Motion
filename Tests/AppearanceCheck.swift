@@ -10,8 +10,13 @@ struct AppearanceCheck {
         let schema = Schema(versionedSchema: LibrarySchema.self)
         let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
         let coordinator = DisplayCoordinator()
-        let sample = try await MediaFiles.importVideo(URL(fileURLWithPath: CommandLine.arguments[1]), managed: false, context: container.mainContext)
-        defer { try? FileManager.default.removeItem(at: MediaFiles.thumbnail(sample.id)) }
+        let url = URL(fileURLWithPath: CommandLine.arguments[1])
+        let sample = try await MediaFiles.importVideo(url, managed: false, context: container.mainContext)
+        let second = try await MediaFiles.importVideo(url, managed: false, context: container.mainContext)
+        second.name = "Second video"
+        defer {
+            for media in [sample, second] { try? FileManager.default.removeItem(at: MediaFiles.thumbnail(media.id)) }
+        }
         let out = URL(fileURLWithPath: CommandLine.arguments[2])
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         for dark in [false, true] {
