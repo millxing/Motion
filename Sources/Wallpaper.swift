@@ -9,6 +9,14 @@ final class Playback {
     private(set) var treatment: Treatment
     let naturalSize: CGSize
     let formatLabel: String
+    private let range: CMTimeRange
+    private var endObserver: Any?
+    private var volumeFade: Task<Void, Never>?
+
+    /// Seconds that one pass through the trimmed video takes at its saved speed.
+    var playSeconds: Double { range.duration.seconds / treatment.speed }
+    /// Seconds of playback left in the current pass.
+    var secondsToEnd: Double { (range.end - player.currentTime()).seconds / treatment.speed }
 
     init(url: URL, treatment: Treatment = Treatment()) async throws {
         self.treatment = treatment
@@ -26,7 +34,7 @@ final class Playback {
         formatLabel = String(format: "%@ · %.2f fps", codec, fps)
         let oriented = try await track.load(.naturalSize).applying(track.load(.preferredTransform))
         naturalSize = CGSize(width: abs(oriented.width), height: abs(oriented.height))
-        let range = try await treatment.range(duration: asset.load(.duration).seconds)
+        range = try await treatment.range(duration: asset.load(.duration).seconds)
         let item = AVPlayerItem(asset: asset)
         if treatment.usesFilters {
             item.videoComposition = try await AVVideoComposition.videoComposition(with: asset, applyingCIFiltersWithHandler: { request in
@@ -43,7 +51,34 @@ final class Playback {
         treatment.vertical = 0
     }
 
+    /// Calls the handler in each pass, `lead` seconds before the trimmed video ends. Nil removes it.
+    func onNearEnd(lead: Double, _ handler: (@MainActor () -> Void)?) {
+        if let endObserver { player.removeTimeObserver(endObserver) }
+        endObserver = nil
+        guard let handler else { return }
+        let earliest = range.start + CMTime(seconds: 0.01, preferredTimescale: 60000)
+        let time = max(earliest, range.end - CMTime(seconds: lead * treatment.speed, preferredTimescale: 60000))
+        endObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: time)], queue: .main) {
+            MainActor.assumeIsolated { handler() }
+        }
+    }
+
+    func setVolume(_ volume: Float, over seconds: Double = 0) {
+        volumeFade?.cancel()
+        guard seconds > 0, !player.isMuted else { player.volume = volume; return }
+        let start = player.volume
+        let steps = max(1, Int(seconds * 30))
+        volumeFade = Task { [player] in
+            for step in 1...steps {
+                do { try await Task.sleep(for: .seconds(seconds / Double(steps))) } catch { return }
+                player.volume = start + (volume - start) * Float(step) / Float(steps)
+            }
+        }
+    }
+
     func stop() {
+        onNearEnd(lead: 0, nil)
+        volumeFade?.cancel()
         player.pause()
         looper.disableLooping()
         player.removeAllItems()
@@ -100,7 +135,8 @@ final class Presentation {
     let window: NSWindow
     let layer: AVPlayerLayer
 
-    init(screen: NSScreen, playback: Playback, testWindow: Bool) {
+    /// A hidden presentation stays off screen until `show()`, so its first frame can load.
+    init(screen: NSScreen, playback: Playback, testWindow: Bool, hidden: Bool = false) {
         if testWindow {
             window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 405),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -119,7 +155,37 @@ final class Presentation {
         let view = VideoCanvas(playback)
         layer = view.video
         window.contentView = view
-        window.orderFrontRegardless()
+        if !hidden { show() }
+    }
+
+    func show() { window.orderFrontRegardless() }
+
+    /// Waits for the first frame. Gives up after two seconds so a slow file cannot block playback.
+    func waitForFirstFrame() async throws {
+        for _ in 0..<100 {
+            if layer.isReadyForDisplay { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// Fades the video to or from the black window behind it.
+    func fade(to opacity: Float, seconds: Double) {
+        let start = layer.presentation()?.opacity ?? layer.opacity
+        setOpacity(opacity)
+        guard seconds > 0 else { layer.removeAnimation(forKey: "fade"); return }
+        let animation = CABasicAnimation(keyPath: "opacity")
+        animation.fromValue = start
+        animation.toValue = opacity
+        animation.duration = seconds
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(animation, forKey: "fade")
+    }
+
+    func setOpacity(_ opacity: Float) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = opacity
+        CATransaction.commit()
     }
 
     func close() {

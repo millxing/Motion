@@ -115,11 +115,12 @@ struct DisplayCheck {
         let savedTrim = trim
         coordinator.setMuted(false, id: id)
         coordinator.setVolume(0.25, id: id)
-        coordinator.playPlaylist([firstID, missingID, secondID], name: "Test", ids: [id]) { entry in
+        coordinator.videoSource = { entry in
             if entry == firstID { return (first, savedTrim) }
             if entry == secondID { return (second, Treatment()) }
             return (folder.appending(path: "missing.mp4"), Treatment())
         }
+        coordinator.play(PlaylistPlan(id: UUID(), name: "Test", videos: [firstID, missingID, secondID]), ids: [id])
         func waitForVideo(_ url: URL) async throws {
             for _ in 0..<150 {
                 if coordinator.assignments[id]?.name == url.lastPathComponent && !coordinator.isLoading(id) { return }
@@ -155,7 +156,7 @@ struct DisplayCheck {
         let session = coordinator.sessions[id]
         coordinator.stopPlaylists([id])
         try await Task.sleep(for: .milliseconds(750))
-        precondition(coordinator.playlistName(id) == nil && coordinator.sessions[id] === session)
+        precondition(coordinator.playlist(id) == nil && coordinator.sessions[id] === session)
         print("Passed: playlist advances at the trim boundary, skips a missing file, wraps, respects pause and visibility, and keeps looping after Stop Playlist.")
     }
 

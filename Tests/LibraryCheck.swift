@@ -46,11 +46,25 @@ struct LibraryCheck {
             try await Task.sleep(for: .milliseconds(100))
         }
         precondition(layer.isReadyForDisplay && filtered.looper.loopCount >= 2)
+        reference.collection = "Evening"
+        copy.collection = "Evening"
+        let existing = Playlist(name: "Evening")
+        first.mainContext.insert(existing)
+        try Playlist.migrateCollections(first.mainContext, shuffle: true)
+        try Playlist.migrateCollections(first.mainContext, shuffle: true)
+        let third = try ModelContainer(for: schema, configurations: [config])
+        let saved = try third.mainContext.fetch(FetchDescriptor<Playlist>(sortBy: [SortDescriptor(\.name)]))
+        precondition(saved.map(\.name) == ["Evening", "Evening 2"] && saved[0].videos.isEmpty)
+        precondition(Set(saved[1].videos) == [reference.id, copy.id] && saved[1].shuffle)
+        let migrated = try third.mainContext.fetch(FetchDescriptor<Media>())
+        precondition(migrated.count == 2 && migrated.allSatisfy { $0.collection.isEmpty })
+        saved[1].add([copy.id, reference.id])
+        precondition(saved[1].videos.count == 2)
         first.mainContext.delete(reference)
         first.mainContext.delete(copy)
         try first.mainContext.save()
         let finalDigest = try SHA256.hash(data: Data(contentsOf: url))
         precondition(finalDigest == digest)
-        print("Passed: metadata, managed copy, reference, JPEG cache, store reopen, saved treatment, rejected trim, filtered trimmed playback and original digest.")
+        print("Passed: metadata, managed copy, reference, JPEG cache, store reopen, saved treatment, rejected trim, filtered trimmed playback and original digest, collections changed to playlists once.")
     }
 }

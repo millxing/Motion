@@ -53,3 +53,11 @@ The Release test suite passed. On two displays, the integration test deliberatel
 Settings displays the bundle version, build number and website on every tab. The last menu item opens the same website. The Settings command hides its menu image. Removed explicit keyboard shortcuts from the status menu, library import and editor actions. The asset catalog contains the owner's color application icon and monochrome menu bar artwork.
 
 The release suite passed. The menu check inspected the native menu and its submenus, the Settings image preference, website placement and the packaged icons. The installed application reported version 0.1.4, build 5.
+
+## Motion 0.2.0 (6) — playlists, timed changes, fades and a new Library
+
+Added saved playlists with an order, shuffle, change interval and fade. The Library has a full-name list, a playlist header, an inspector and a Now Playing bar. The menu has a Play Playlist submenu and names each display. Playlists continue after a relaunch. Collections change into playlists on the first launch.
+
+Scripts/test.sh passed on two displays. The new playlist check measured a 3 s interval, a pause during the countdown and during the fade, a 2 s video that plays once, a cut, edits during playback and a relaunch. Scripts/interaction.sh passed for click, Command-click, double-click, row drag and Delete. The upgrade and the menu commands passed against a copy of the owner's library in an isolated home folder.
+
+Not checked by hand: dropping Finder files or Library rows on a sidebar playlist, VoiceOver, and the fade in a long run.

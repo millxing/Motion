@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
     var managed: Bool
     var favorite = false
     var tags = ""
+    /// Replaced by playlists. `Playlist.migrateCollections` empties it.
     var collection = ""
     var duration: Double
     var width: Int
@@ -41,9 +42,57 @@ import UniformTypeIdentifiers
     var treatment: Treatment { preset.flatMap { try? JSONDecoder().decode(Treatment.self, from: $0) } ?? Treatment() }
 }
 
+@Model final class Playlist {
+    @Attribute(.unique) var id: UUID
+    var name: String
+    /// Video IDs in playing order. A video appears once at most.
+    var videos: [UUID]
+    var shuffle = false
+    /// False plays each video once. True changes videos after `interval` seconds.
+    var usesInterval = true
+    var interval = 300.0
+    var fade = 2.0
+
+    init(name: String, videos: [UUID] = []) {
+        id = UUID()
+        self.name = name
+        self.videos = videos
+    }
+
+    var plan: PlaylistPlan {
+        PlaylistPlan(id: id, name: name, videos: videos, shuffle: shuffle, interval: usesInterval ? interval : nil, fade: fade)
+    }
+
+    func add(_ ids: [UUID]) {
+        var seen = Set(videos)
+        videos += ids.filter { seen.insert($0).inserted }
+    }
+
+    static func unusedName(_ base: String, in context: ModelContext) -> String {
+        let names = Set(((try? context.fetch(FetchDescriptor<Playlist>())) ?? []).map(\.name))
+        guard names.contains(base) else { return base }
+        return (2...).lazy.map { "\(base) \($0)" }.first { !names.contains($0) }!
+    }
+
+    /// Makes a playlist from each collection that an earlier version saved.
+    static func migrateCollections(_ context: ModelContext, shuffle: Bool) throws {
+        let sorted = FetchDescriptor<Media>(predicate: #Predicate { $0.collection != "" },
+                                            sortBy: [SortDescriptor(\.name, comparator: .localizedStandard)])
+        let groups = Dictionary(grouping: try context.fetch(sorted), by: \.collection)
+        guard !groups.isEmpty else { return }
+        for (name, media) in groups {
+            let playlist = Playlist(name: unusedName(name, in: context), videos: media.map(\.id))
+            playlist.shuffle = shuffle
+            context.insert(playlist)
+            for item in media { item.collection = "" }
+        }
+        try context.save()
+    }
+}
+
 enum LibrarySchema: VersionedSchema {
-    static let versionIdentifier = Schema.Version(1, 0, 0)
-    static var models: [any PersistentModel.Type] { [Media.self] }
+    static let versionIdentifier = Schema.Version(1, 1, 0)
+    static var models: [any PersistentModel.Type] { [Media.self, Playlist.self] }
 }
 
 enum MediaFiles {

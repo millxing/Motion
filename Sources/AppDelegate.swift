@@ -12,8 +12,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func mediaStore() throws -> ModelContainer {
         if let container { return container }
         let store = try ModelContainer(for: Schema(versionedSchema: LibrarySchema.self))
+        try Playlist.migrateCollections(store.mainContext, shuffle: UserDefaults.standard.bool(forKey: "shufflePlaylist"))
         container = store
         return store
+    }
+
+    private func playlists() -> [Playlist] {
+        let sorted = FetchDescriptor<Playlist>(sortBy: [SortDescriptor(\.name, comparator: .localizedStandard)])
+        return (try? mediaStore().mainContext.fetch(sorted)) ?? []
+    }
+
+    private func connectPlaylists() {
+        coordinator.videoSource = { [weak self] id in
+            var request = FetchDescriptor<Media>(predicate: #Predicate { $0.id == id })
+            request.fetchLimit = 1
+            guard let media = try self?.mediaStore().mainContext.fetch(request).first else { return nil }
+            return (try media.url(), media.treatment)
+        }
+        if coordinator.assignments.values.contains(where: { $0.playlistID != nil }) {
+            let plans = Dictionary(uniqueKeysWithValues: playlists().map { ($0.id, $0.plan) })
+            coordinator.resumePlaylists { plans[$0] }
+        }
     }
 
     private var status: NSStatusItem?
@@ -35,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
         status?.menu = menu
+        connectPlaylists()
         coordinator.start()
         if let path = ProcessInfo.processInfo.environment["MOTION_TEST_CLIP"] {
             for id in targets { coordinator.load(URL(fileURLWithPath: path), id: id) }
@@ -61,11 +81,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let saved = coordinator.assignments[first]
         let hasVideo = ids.contains { coordinator.sessions[$0] != nil }
         for id in ids {
+            if ids.count > 1, let name = coordinator.displayNames.first(where: { $0.id == id })?.name {
+                menu.addItem(.sectionHeader(title: name))
+            }
             let title = coordinator.isLoading(id) ? "Loading Video…" : coordinator.errors[id] ?? coordinator.assignments[id]?.name ?? "No Video Selected"
             let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
             item.isEnabled = false
-            if let playlist = coordinator.playlistName(id) {
-                menu.addItem(withTitle: "Playlist: \(playlist)", action: nil, keyEquivalent: "").isEnabled = false
+            if let playlist = coordinator.playlist(id) {
+                menu.addItem(withTitle: "Playlist: \(playlist.name)" + (playlist.shuffle ? " · Shuffled" : ""), action: nil, keyEquivalent: "").isEnabled = false
             }
             if let session = coordinator.sessions[id] {
                 let size = session.naturalSize
@@ -83,6 +106,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(useMotion ? "Show Motion Wallpaper" : "Show System Wallpaper",
             #selector(toggleWallpaper), enabled: !assigned.isEmpty)
         add("Choose Video…", #selector(choose))
+        let saves = NSMenu()
+        saves.autoenablesItems = false
+        for playlist in playlists() {
+            let item = saves.addItem(withTitle: playlist.name, action: #selector(playPlaylist(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = playlist.id
+            item.isEnabled = !playlist.videos.isEmpty
+            let playing = ids.filter { coordinator.playlist($0)?.id == playlist.id }.count
+            item.state = playing == 0 ? .off : playing == ids.count ? .on : .mixed
+        }
+        let playlistItem = menu.addItem(withTitle: "Play Playlist", action: nil, keyEquivalent: "")
+        playlistItem.submenu = saves
+        playlistItem.isEnabled = !saves.items.isEmpty
         add(ids.contains { coordinator.assignments[$0]?.paused == true } ? "Resume" : "Pause", #selector(togglePause), enabled: hasVideo)
         add(allDisplays ? "Restart and Play Together" : "Restart and Play",
             #selector(restart), enabled: !coordinator.restartTargets(ids).isEmpty)
@@ -107,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pauseFor = menu.addItem(withTitle: "Pause For", action: nil, keyEquivalent: "")
         pauseFor.submenu = timed
         pauseFor.isEnabled = hasVideo
-        let hasPlaylist = ids.contains { coordinator.playlistName($0) != nil }
+        let hasPlaylist = ids.contains { coordinator.playlist($0) != nil }
         add(hasPlaylist ? "Previous Playlist Video" : "Previous Library Video", #selector(previousVideo))
         add(hasPlaylist ? "Next Playlist Video" : "Next Library Video", #selector(nextVideo))
         if hasPlaylist { add("Stop Playlist", #selector(stopPlaylist)) }
@@ -184,22 +220,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func previousVideo() { step(-1) }
     @objc private func nextVideo() { step(1) }
+    @objc private func playPlaylist(_ sender: NSMenuItem) {
+        guard let playlist = playlists().first(where: { $0.id == sender.representedObject as? UUID }) else { return }
+        coordinator.play(playlist.plan, ids: targets)
+    }
     @objc private func stopPlaylist() { coordinator.stopPlaylists(targets) }
 
     private func step(_ direction: Int) {
         let ids = targets
-        if ids.contains(where: { coordinator.playlistName($0) != nil }) {
+        if ids.contains(where: { coordinator.playlist($0) != nil }) {
             coordinator.stepPlaylists(ids, by: direction)
             return
         }
         do {
             let media = try mediaStore().mainContext.fetch(FetchDescriptor<Media>(sortBy: [SortDescriptor(\.name)]))
             guard !media.isEmpty else { openLibrary(); return }
-            let name = ids.first.flatMap { coordinator.assignments[$0]?.name }
-            let current = media.firstIndex { (try? $0.url().lastPathComponent) == name }
+            let shown = ids.first.flatMap { coordinator.assignments[$0] }
+            let current = media.firstIndex { $0.id == shown?.videoID } ?? media.firstIndex { (try? $0.url().lastPathComponent) == shown?.name }
             let index = current.map { ($0 + direction + media.count) % media.count } ?? (direction > 0 ? 0 : media.count - 1)
             let url = try media[index].url()
-            for id in ids { coordinator.load(url, id: id, treatment: media[index].treatment) }
+            for id in ids { coordinator.load(url, id: id, treatment: media[index].treatment, videoID: media[index].id) }
         } catch { NSAlert(error: error).runModal() }
     }
 
@@ -226,7 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             if libraryWindow == nil {
                 let store = try mediaStore()
-                libraryWindow = window("Library", NSSize(width: 920, height: 580), LibraryView(coordinator: coordinator).modelContainer(store))
+                libraryWindow = window("Library", NSSize(width: 1140, height: 660), LibraryView(coordinator: coordinator).modelContainer(store))
             }
             NSApp.activate()
             libraryWindow?.makeKeyAndOrderFront(nil)

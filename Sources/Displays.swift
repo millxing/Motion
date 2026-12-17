@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Observation
 
 extension NSScreen {
     var motionID: String? {
@@ -16,35 +17,135 @@ struct Assignment: Codable, Equatable {
     var volume: Float?
     var pauseUntil: Date?
     var showsSystemWallpaper: Bool?
+    /// The Library video on this display, when the video came from the Library.
+    var videoID: UUID?
+    /// The playlist to continue after a relaunch.
+    var playlistID: UUID?
     var paused = false
     var muted = true
 }
 
-@MainActor
-final class DisplayCoordinator: NSObject {
-    private struct Playlist {
-        let name: String
-        let entries: [UUID]
-        let resolve: @MainActor (UUID) throws -> (url: URL, treatment: Treatment)?
-        var index: Int?
+/// What playback needs to know about a saved playlist.
+struct PlaylistPlan: Equatable {
+    var id: UUID
+    var name: String
+    var videos: [UUID]
+    var shuffle = false
+    /// Seconds of playing time before the next video. Nil plays each video once.
+    var interval: Double?
+    /// Seconds for the fade out, and again for the fade in. Zero changes videos with a cut.
+    var fade = 0.0
+}
+
+/// A playlist on one display. Each display keeps its own order and position.
+struct RunningPlaylist {
+    private(set) var plan: PlaylistPlan
+    private(set) var order: [UUID]
+    /// The position of the current video. When that video is not in the list, the next video is at `index + 1`.
+    private(set) var index = -1
+    /// False until the first video is on the display.
+    private(set) var started = false
+    /// Playing time of the current video, without the time since `resumedAt`.
+    var played = Duration.zero
+    var resumedAt: SuspendingClock.Instant?
+
+    init(_ plan: PlaylistPlan, startingAt first: UUID? = nil) {
+        self.plan = plan
+        order = plan.shuffle ? plan.videos.shuffled() : plan.videos
+        guard let first, let position = order.firstIndex(of: first) else { return }
+        if plan.shuffle { order.swapAt(0, position) } else { index = position - 1 }
     }
 
+    /// Continues a playlist whose current video is already assigned to the display.
+    init(resuming plan: PlaylistPlan, current: UUID?) {
+        self.init(plan, startingAt: current)
+        started = true
+        if let current, let position = order.firstIndex(of: current) { index = position }
+    }
+
+    func isCurrent(_ video: UUID?) -> Bool { video != nil && order.indices.contains(index) && order[index] == video }
+
+    /// The order to use and the positions to try, nearest first. Skips the current video.
+    func candidates(direction: Int, current: UUID?) -> (order: [UUID], positions: [Int]) {
+        let count = order.count
+        let onList = started && isCurrent(current)
+        var next = order
+        // A shuffled playlist gets a new order each time it passes its last video.
+        if plan.shuffle, started, direction > 0, index == count - 1 { next = Self.reshuffled(order, after: order[index]) }
+        let base = direction < 0 && !onList ? index + 1 : index
+        let tries = onList ? count - 1 : count
+        guard tries > 0 else { return (next, []) }
+        return (next, (1...tries).map { ((base + direction * $0) % count + count) % count })
+    }
+
+    mutating func moved(to video: UUID, position: Int, order newOrder: [UUID], from old: PlaylistPlan) {
+        started = true
+        // An edit during the load already set a new order. Keep the edit.
+        if plan.videos == old.videos && plan.shuffle == old.shuffle {
+            order = newOrder
+            index = position
+        } else if let found = order.firstIndex(of: video) { index = found }
+    }
+
+    /// Applies an edit and keeps the place in the playlist.
+    mutating func update(_ new: PlaylistPlan) {
+        defer { plan = new }
+        guard new.videos != plan.videos || new.shuffle != plan.shuffle else { return }
+        let current = order.indices.contains(index) ? order[index] : nil
+        let wanted = Set(new.videos)
+        let keptBefore = order.prefix(max(0, index)).filter(wanted.contains).count
+        if !new.shuffle { order = new.videos }
+        else if plan.shuffle {
+            let added = wanted.subtracting(order)
+            order.removeAll { !wanted.contains($0) }
+            let played = min(order.count, keptBefore + (current.map(wanted.contains) == true ? 1 : 0))
+            for video in added { order.insert(video, at: Int.random(in: played...order.count)) }
+        } else {
+            order = new.videos.shuffled()
+            if let current, let position = order.firstIndex(of: current) { order.swapAt(0, position) }
+            index = current.map(wanted.contains) == true ? 0 : -1
+            return
+        }
+        index = current.flatMap { order.firstIndex(of: $0) } ?? keptBefore - 1
+    }
+
+    /// A new random order that does not start with the video that just played.
+    static func reshuffled(_ entries: [UUID], after last: UUID) -> [UUID] {
+        var next = entries.shuffled()
+        if next.count > 1, next[0] == last { next.swapAt(0, Int.random(in: 1..<next.count)) }
+        return next
+    }
+}
+
+@MainActor
+@Observable
+final class DisplayCoordinator: NSObject {
     private enum LoadMode { case restore, manual, playlist, automaticPlaylist }
 
-    private let defaults: UserDefaults
+    /// Finds the file and the saved treatment for a Library video. Nil when the video is gone.
+    @ObservationIgnored var videoSource: @MainActor (UUID) throws -> (url: URL, treatment: Treatment)? = { _ in nil }
+
+    @ObservationIgnored private let defaults: UserDefaults
     private(set) var assignments: [String: Assignment]
     private(set) var sessions: [String: Playback] = [:]
-    private var windows: [String: Presentation] = [:]
-    private var pauseTimers: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var windows: [String: Presentation] = [:]
+    @ObservationIgnored private var pauseTimers: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var changeTimers: [String: Task<Void, Never>] = [:]
     private var pending: [String: Task<Void, Never>] = [:]
-    private var playlists: [String: Playlist] = [:]
-    private var playlistLoads: Set<String> = []
-    private var loopObservers: [String: NSKeyValueObservation] = [:]
+    @ObservationIgnored private var loadModes: [String: LoadMode] = [:]
+    private var playlists: [String: RunningPlaylist] = [:]
+    private var screenChanges = 0
     private(set) var errors: [String: String] = [:]
     private(set) var reasons: Set<String> = []
     private(set) var testDisplay: String?
     var screens: [(id: String, screen: NSScreen)] {
-        NSScreen.screens.compactMap { screen in screen.motionID.map { ($0, screen) } }
+        _ = screenChanges
+        return NSScreen.screens.compactMap { screen in screen.motionID.map { ($0, screen) } }
+    }
+
+    /// "Display 1" and so on. Two monitors of the same model have the same system name.
+    var displayNames: [(id: String, name: String)] {
+        screens.enumerated().map { ($0.element.id, "Display \($0.offset + 1)") }
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -73,6 +174,7 @@ final class DisplayCoordinator: NSObject {
 
     @objc private func event(_ note: Notification) {
         switch note.name {
+        case NSApplication.didChangeScreenParametersNotification: screenChanges += 1
         case NSWorkspace.willSleepNotification: reasons.insert("System asleep")
         case NSWorkspace.didWakeNotification: reasons.remove("System asleep")
         case NSWorkspace.screensDidSleepNotification: reasons.insert("Displays asleep")
@@ -122,14 +224,15 @@ final class DisplayCoordinator: NSObject {
     }
 
     func load(_ url: URL, id: String, restoring: Bool = false, treatment: Treatment = Treatment(),
-              keepingPlaylist: Bool = false) {
+              videoID: UUID? = nil, keepingPlaylist: Bool = false) {
         if !restoring && !keepingPlaylist { stopPlaylists([id]) }
         cancelLoad(id)
         errors[id] = nil
+        loadModes[id] = restoring ? .restore : .manual
         pending[id] = Task {
-            defer { if !Task.isCancelled { pending[id] = nil } }
+            defer { if !Task.isCancelled { finishLoad(id) } }
             do {
-                try await replacePlayback(url, id: id, treatment: treatment, mode: restoring ? .restore : .manual)
+                try await replacePlayback(url, id: id, treatment: treatment, videoID: videoID, mode: restoring ? .restore : .manual)
             } catch is CancellationError {
                 return
             } catch {
@@ -139,44 +242,108 @@ final class DisplayCoordinator: NSObject {
         }
     }
 
-    func playPlaylist(_ entries: [UUID], name: String, ids: [String],
-                      resolve: @escaping @MainActor (UUID) throws -> (url: URL, treatment: Treatment)?) {
-        guard entries.count > 1 else { return }
-        stopPlaylists(ids)
+    // MARK: Playlists
+
+    func play(_ plan: PlaylistPlan, ids: [String], startingAt first: UUID? = nil) {
+        guard !plan.videos.isEmpty else { return }
         for id in ids {
-            playlists[id] = Playlist(name: name, entries: entries, resolve: resolve)
+            endPlaylist(id)
+            playlists[id] = RunningPlaylist(plan, startingAt: first)
             advancePlaylist(id, by: 1)
         }
     }
 
-    func playlistName(_ id: String) -> String? { playlists[id]?.name }
+    /// Reconnects saved assignments to their playlists. Call before `start()`.
+    func resumePlaylists(_ plan: (UUID) -> PlaylistPlan?) {
+        for (id, assignment) in assignments {
+            guard let playlistID = assignment.playlistID else { continue }
+            if let plan = plan(playlistID), !plan.videos.isEmpty {
+                playlists[id] = RunningPlaylist(resuming: plan, current: assignment.videoID)
+            } else { assignments[id]?.playlistID = nil }
+        }
+    }
+
+    /// Applies edits from the Library to each display that plays this playlist.
+    func updatePlaylist(_ plan: PlaylistPlan) {
+        for id in Array(playlists.keys) where playlists[id]?.plan.id == plan.id && playlists[id]?.plan != plan {
+            if plan.videos.isEmpty { stopPlaylists([id]); continue }
+            playlists[id]?.update(plan)
+            scheduleChange(id)
+        }
+    }
+
+    func playlist(_ id: String) -> PlaylistPlan? { playlists[id]?.plan }
+
+    func displays(playing playlistID: UUID) -> [String] { playlists.filter { $0.value.plan.id == playlistID }.map(\.key) }
 
     func stepPlaylists(_ ids: [String], by direction: Int) {
         for id in ids where playlists[id] != nil { advancePlaylist(id, by: direction) }
     }
 
+    /// Stops changing videos. The current video keeps looping.
     func stopPlaylists(_ ids: [String]) {
         for id in ids {
-            playlists[id] = nil
-            loopObservers[id] = nil
-            if playlistLoads.contains(id) { cancelLoad(id) }
+            endPlaylist(id)
+            assignments[id]?.playlistID = nil
         }
+        save()
+    }
+
+    private func endPlaylist(_ id: String) {
+        playlists[id] = nil
+        scheduleChange(id)
+        if loadModes[id] == .playlist || loadModes[id] == .automaticPlaylist { cancelLoad(id) }
+    }
+
+    private func finishLoad(_ id: String) {
+        pending[id] = nil
+        loadModes[id] = nil
     }
 
     private func cancelLoad(_ id: String) {
-        pending.removeValue(forKey: id)?.cancel()
-        playlistLoads.remove(id)
+        pending[id]?.cancel()
+        finishLoad(id)
+        showCurrent(id)
+    }
+
+    /// Brings the current video back when a change stops after the fade out.
+    private func showCurrent(_ id: String) {
+        guard let window = windows[id], window.layer.opacity < 1 else { return }
+        window.fade(to: 1, seconds: 0.3)
+        sessions[id]?.setVolume(assignments[id]?.volume ?? 1, over: 0.3)
     }
 
     private func canAdvancePlaylist(_ id: String) -> Bool {
         reasons.isEmpty && assignments[id]?.paused == false && assignments[id]?.showsSystemWallpaper != true
     }
 
-    private func observePlaylistLoop(_ id: String, session: Playback) {
-        guard playlists[id] != nil else { return }
-        loopObservers[id] = session.looper.observe(\.loopCount, options: [.old, .new]) { @Sendable [weak self, weak session] _, change in
-            guard let old = change.oldValue, let new = change.newValue, new > old else { return }
-            Task { @MainActor in
+    /// The fade never takes more than a third of the time that a video is visible.
+    private func fadeSeconds(_ plan: PlaylistPlan, _ session: Playback) -> Double {
+        min(plan.fade, (plan.interval ?? session.playSeconds) / 3)
+    }
+
+    /// Starts, stops or updates the wait for the next video. Only playing time counts.
+    private func scheduleChange(_ id: String) {
+        changeTimers.removeValue(forKey: id)?.cancel()
+        sessions[id]?.onNearEnd(lead: 0, nil)
+        guard var running = playlists[id] else { return }
+        let now = SuspendingClock.now
+        if let resumed = running.resumedAt { running.played += now - resumed }
+        let playing = running.started && canAdvancePlaylist(id)
+        running.resumedAt = playing ? now : nil
+        playlists[id] = running
+        guard playing, let session = sessions[id],
+              !running.candidates(direction: 1, current: assignments[id]?.videoID).positions.isEmpty else { return }
+        let fade = fadeSeconds(running.plan, session)
+        if let interval = running.plan.interval {
+            let wait = max(.zero, .seconds(interval - fade) - running.played)
+            changeTimers[id] = Task {
+                do { try await Task.sleep(for: wait, clock: .suspending) } catch { return }
+                if pending[id] == nil { advancePlaylist(id, by: 1, automatic: true) }
+            }
+        } else {
+            // Leave time to open the next file before the fade starts.
+            session.onNearEnd(lead: fade + min(1, session.playSeconds / 4)) { [weak self, weak session] in
                 guard let self, let session, self.sessions[id] === session,
                       self.pending[id] == nil, self.canAdvancePlaylist(id) else { return }
                 self.advancePlaylist(id, by: 1, automatic: true)
@@ -185,71 +352,110 @@ final class DisplayCoordinator: NSObject {
     }
 
     private func advancePlaylist(_ id: String, by direction: Int, automatic: Bool = false) {
-        guard let playlist = playlists[id] else { return }
-        cancelLoad(id)
+        guard let running = playlists[id] else { return }
+        let (order, positions) = running.candidates(direction: direction, current: assignments[id]?.videoID)
+        guard !positions.isEmpty else { return }
+        pending[id]?.cancel()
         errors[id] = nil
-        playlistLoads.insert(id)
+        loadModes[id] = automatic ? .automaticPlaylist : .playlist
         pending[id] = Task {
-            defer {
-                if !Task.isCancelled {
-                    pending[id] = nil
-                    playlistLoads.remove(id)
-                }
-            }
-            let count = playlist.entries.count
-            var index = playlist.index ?? (direction > 0 ? count - 1 : 0)
-            let attempts = playlist.index == nil ? count : count - 1
-            for _ in 0..<attempts {
-                index = (index + direction + count) % count
+            defer { if !Task.isCancelled { finishLoad(id) } }
+            for position in positions {
                 do {
                     try Task.checkCancellation()
-                    guard let clip = try playlist.resolve(playlist.entries[index]) else { continue }
-                    try await replacePlayback(clip.url, id: id, treatment: clip.treatment,
+                    guard let clip = try videoSource(order[position]) else { continue }
+                    try await replacePlayback(clip.url, id: id, treatment: clip.treatment, videoID: order[position],
                                               mode: automatic ? .automaticPlaylist : .playlist)
-                    playlists[id]?.index = index
+                    playlists[id]?.moved(to: order[position], position: position, order: order, from: running.plan)
+                    scheduleChange(id)
                     return
                 } catch is CancellationError {
+                    // A pause stopped this change. A cancelled task leaves the cleanup to its canceller.
+                    if !Task.isCancelled { showCurrent(id) }
                     return
                 } catch {
                     continue
                 }
             }
             guard !Task.isCancelled else { return }
-            playlists[id] = nil
-            loopObservers[id] = nil
-            errors[id] = "No other playlist videos could be opened. Check their files in Library."
+            errors[id] = "Couldn’t open the other playlist videos. Check their files in Library."
+            showCurrent(id)
+            if sessions[id] == nil { stopPlaylists([id]) } else if running.started {
+                // Files on a disconnected disk can come back. Try again after the next wait.
+                playlists[id]?.played = .zero
+                playlists[id]?.resumedAt = nil
+                scheduleChange(id)
+            } else { stopPlaylists([id]) }
         }
     }
 
-    private func replacePlayback(_ url: URL, id: String, treatment: Treatment, mode: LoadMode) async throws {
-        let bookmark = try url.bookmarkData()
-        let previous = assignments[id]
-        let chosen = mode == .restore ? previous?.treatment ?? Treatment() : treatment
-        let session = try await Playback(url: url, treatment: chosen)
-        guard !Task.isCancelled, let screen = screens.first(where: { $0.id == id })?.screen,
-              mode != .automaticPlaylist || canAdvancePlaylist(id) else {
-            session.stop()
-            throw CancellationError()
+    /// Fades out the current video. Waits for the end of the video when each video plays once.
+    private func leaveCurrent(_ id: String, mode: LoadMode) async throws {
+        guard let plan = playlists[id]?.plan, let session = sessions[id], let window = windows[id] else { return }
+        var fade = fadeSeconds(plan, session)
+        if mode == .playlist { fade = min(fade, 1) }
+        else if plan.interval == nil {
+            let wait = session.secondsToEnd - fade
+            // A large value means that the video already started its next pass.
+            if wait > 0, wait < min(1, session.playSeconds / 4) + 0.1 { try await Task.sleep(for: .seconds(wait)) }
         }
-        loopObservers[id] = nil
-        windows[id]?.close()
-        sessions[id]?.stop()
+        guard fade > 0 else { return }
+        window.fade(to: 0, seconds: fade)
+        session.setVolume(0, over: fade)
+        try await Task.sleep(for: .seconds(fade))
+    }
+
+    private func replacePlayback(_ url: URL, id: String, treatment: Treatment, videoID: UUID?, mode: LoadMode) async throws {
+        let bookmark = try url.bookmarkData()
+        let chosen = mode == .restore ? assignments[id]?.treatment ?? Treatment() : treatment
+        let session = try await Playback(url: url, treatment: chosen)
+        let presentation: Presentation
+        let fromPlaylist = mode == .playlist || mode == .automaticPlaylist
+        do {
+            guard let screen = screens.first(where: { $0.id == id })?.screen else { throw CancellationError() }
+            // Keep the old video on the display until the first frame of the new one is ready.
+            presentation = Presentation(screen: screen, playback: session, testWindow: testDisplay == id, hidden: true)
+            try await presentation.waitForFirstFrame()
+            if fromPlaylist { try await leaveCurrent(id, mode: mode) }
+            try Task.checkCancellation()
+            guard screens.contains(where: { $0.id == id }),
+                  mode != .automaticPlaylist || canAdvancePlaylist(id) else { throw CancellationError() }
+        } catch {
+            session.stop()
+            throw error
+        }
         // Read the display settings again in case a control changed during the load.
         let current = assignments[id]
         var assignment = (mode == .restore ? current : nil) ?? Assignment(bookmark: bookmark, name: url.lastPathComponent)
         assignment.bookmark = bookmark
         assignment.treatment = chosen
+        if mode != .restore { assignment.videoID = videoID }
+        assignment.playlistID = playlists[id]?.plan.id
         if let current {
             assignment.paused = current.paused
             assignment.pauseUntil = current.pauseUntil
             assignment.volume = current.volume
             if mode != .manual { assignment.muted = current.muted }
         }
+        let fade = fromPlaylist ? playlists[id].map { fadeSeconds($0.plan, session) } ?? 0 : 0
+        if fade > 0 { presentation.setOpacity(0) }
+        let oldWindow = windows[id]
+        let oldSession = sessions[id]
+        presentation.show()
+        oldWindow?.close()
+        oldSession?.stop()
         assignments[id] = assignment
         sessions[id] = session
-        windows[id] = Presentation(screen: screen, playback: session, testWindow: testDisplay == id)
-        observePlaylistLoop(id, session: session)
+        windows[id] = presentation
+        playlists[id]?.played = .zero
+        playlists[id]?.resumedAt = nil
         applyPolicy(id, session)
+        if fade > 0 {
+            presentation.fade(to: 1, seconds: fade)
+            let volume = session.player.volume
+            session.setVolume(0)
+            session.setVolume(volume, over: fade)
+        }
         save()
     }
 
@@ -258,8 +464,9 @@ final class DisplayCoordinator: NSObject {
             assignments[id]?.showsSystemWallpaper = show
             if show {
                 cancelLoad(id)
-                if playlists[id]?.index == nil { stopPlaylists([id]) }
+                if playlists[id]?.started == false { stopPlaylists([id]) }
                 sessions[id]?.player.pause()
+                scheduleChange(id)
                 windows.removeValue(forKey: id)?.close()
                 if testDisplay == id { testDisplay = nil }
             }
@@ -289,6 +496,9 @@ final class DisplayCoordinator: NSObject {
             session.player.setRate(Float(session.treatment.speed),
                                    time: CMTime(seconds: session.treatment.start, preferredTimescale: 60000),
                                    atHostTime: startTime)
+            playlists[id]?.played = .zero
+            playlists[id]?.resumedAt = nil
+            scheduleChange(id)
         }
         save()
     }
@@ -334,7 +544,7 @@ final class DisplayCoordinator: NSObject {
 
     func setVolume(_ volume: Float, id: String) {
         assignments[id]?.volume = volume
-        sessions[id]?.player.volume = volume
+        sessions[id]?.setVolume(volume)
         save()
     }
 
@@ -354,9 +564,11 @@ final class DisplayCoordinator: NSObject {
     private func applyPolicy(_ id: String, _ session: Playback) {
         guard let assignment = assignments[id] else { return }
         session.player.isMuted = assignment.muted
-        session.player.volume = assignment.volume ?? 1
+        if loadModes[id] == .automaticPlaylist && !canAdvancePlaylist(id) { cancelLoad(id) }
+        session.setVolume(assignment.volume ?? 1)
         if assignment.showsSystemWallpaper == true || assignment.paused || !reasons.isEmpty { session.player.pause() }
         else { session.player.playImmediately(atRate: Float(session.treatment.speed)) }
+        scheduleChange(id)
     }
 
     private func save() {
@@ -366,17 +578,18 @@ final class DisplayCoordinator: NSObject {
     private func release(_ id: String) {
         pauseTimers.removeValue(forKey: id)?.cancel()
         cancelLoad(id)
-        loopObservers[id] = nil
-        if playlists[id]?.index == nil { playlists[id] = nil }
+        if playlists[id]?.started == false { playlists[id] = nil }
         windows.removeValue(forKey: id)?.close()
         sessions.removeValue(forKey: id)?.stop()
+        scheduleChange(id)
         if testDisplay == id { testDisplay = nil }
     }
 
     func stop() {
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        stopPlaylists(Array(playlists.keys))
+        // Keep the saved playlist assignments so the next launch can continue them.
+        for id in Array(playlists.keys) { endPlaylist(id) }
         for id in Set(sessions.keys).union(pending.keys) { release(id) }
     }
 }

@@ -8,9 +8,21 @@ Motion plays a local video behind Finder icons. Open Motion, click the **Motion 
 
 Open the signed Motion DMG. Drag Motion into Applications and open it. The first launch shows a menu bar item. Choose a display by number and name. Display 1 is the primary display. Choose **All Displays** to assign a file to every connected display. The copies play independently. Choose one display and **Unmute** to enable audio there. Pause, Resume, Pause For, and Volume are in the menu.
 
-Open **Library** to import or drop videos. Select a thumbnail to see its details. Command-click to select multiple entries. Edit the name, tags or collection in the inspector. Choose **Set Wallpaper** to apply the saved treatment. **Edit Wallpaper** previews trim, framing, speed and color controls. Apply saves the treatment and updates the chosen preview display when it uses that file. Cancel discards the draft. **Show in Test Window** moves the selected session to a normal window for troubleshooting. **Show on Desktop** moves it back.
+Open **Library** to import or drop videos. The list shows each name in full. Select a video to see its details in the inspector. There you can edit the name, the tags and the playlists, play the video, or open **Edit Wallpaper**. Double-click a video to play it. The display menu in the toolbar sets where Play and double-click show a video. Right-click a video for more commands. **Edit Wallpaper** previews trim, framing, speed and color controls. Apply saves the treatment and updates the chosen preview display when it uses that file. Cancel discards the draft. The bar at the bottom of the Library shows what each display plays. In the Motion menu, **Show in Test Window** moves the selected session to a normal window for troubleshooting. **Show on Desktop** moves it back.
 
-To cycle through videos, open **All Videos**, **Favorites**, or a collection in **Library**. Use Search and Sort to set which videos to play and in what order. When at least two videos are shown, choose **Play Playlist** and select a display or **All Displays**. Motion plays the saved trim at the saved speed for each video and returns to the first video after the last one. Each display advances independently. Use **Previous Playlist Video**, **Next Playlist Video**, and **Stop Playlist** in the Motion menu. Stopping leaves the current video looping. Motion can restore that video after you quit, and you can start the playlist again from Library.
+### Playlists
+
+Click **New Playlist** in the Library sidebar and type a name. Click **Add Videos…**, or drag videos from **All Videos** or Finder onto the playlist in the sidebar. A video can be in more than one playlist. Drag the rows to change the order. Press Delete to remove a video from the playlist. The video stays in the Library.
+
+Each playlist has its own settings. Changes apply immediately, also while the playlist plays.
+
+- **In Order** or **Shuffle**. Shuffle plays every video once before it makes a new order. Each display gets its own order.
+- **Change video** sets how long each video stays. A short video repeats until the time is up. A longer video stops when the time is up. Only playing time counts, so a pause or sleep does not use it up. Choose **Custom…** for a time from 5 seconds to 24 hours. Choose **After it plays once** to ignore the time.
+- **Fade** sets the time to fade out to black, and again to fade in. Choose **Off** for a direct change. Motion shortens the fade when a video is visible for less than three times the fade. The **Next** and **Previous** commands limit the fade out to one second.
+
+Click **Play** in the playlist, or choose **Play Playlist** in the Motion menu. Double-click a video in a playlist to start there. Each display advances independently. **Stop Playlist** leaves the current video looping. Motion continues the playlist after a relaunch when restoration is enabled. It skips files that it cannot open.
+
+Motion 0.2 replaces Collections with playlists. The first launch changes each collection into a playlist with the same name.
 
 Settings controls launch at login, restoration, managed imports and Low Power Mode. Referenced library entries leave files in their original location. Managed import copies files into Motion’s Application Support folder. The Remove confirmation covers the library entry and its managed copy. Motion sends the managed copy to Trash. Quick selection from the menu references a video directly and does not add a library entry.
 
@@ -25,11 +37,12 @@ Scripts/build.sh
 open build/Build/Products/Debug/Motion.app
 Scripts/test.sh
 Scripts/appearance.sh
+Scripts/interaction.sh
 Scripts/benchmark.sh
 swift Scripts/inspect.swift
 ```
 
-The tests briefly place a moving pattern on connected displays. The benchmark creates temporary videos under build/bench and tests one or two desktops. It takes about a minute. Set CONFIGURATION=Release for an optimized build. Pass Xcode overrides such as ARCHS=arm64 or MACOSX_DEPLOYMENT_TARGET=26.0 to build.sh. The local build uses ad hoc signing. Open Motion.xcodeproj to build or debug in Xcode.
+The tests briefly place a moving pattern on connected displays. The interaction check sends clicks, keys and a row drag to an off-screen Library window. The benchmark creates temporary videos under build/bench and tests one or two desktops. It takes about a minute. Set CONFIGURATION=Release for an optimized build. Pass Xcode overrides such as ARCHS=arm64 or MACOSX_DEPLOYMENT_TARGET=26.0 to build.sh. The local build uses ad hoc signing. Open Motion.xcodeproj to build or debug in Xcode.
 
 ## Package for direct distribution
 

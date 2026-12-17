@@ -11,3 +11,13 @@ Library uses a searchable thumbnail grid, a display assignment menu in its inspe
 Use the owner-approved com.robschoen.motion identifier for development and distribution. The release build uses a Developer ID Application certificate and hardened runtime. The owner identified the Voice Studio release setup as the source for the existing notarization profile.
 
 Assumption: the initial license permits personal use by the owner and invited recipients. It grants no public redistribution rights.
+
+Playlists replace collections. A collection was one text field per video, so a video could be in only one, and the order could not change. `Playlist` stores the video IDs in order, plus shuffle, interval and fade. `PlaylistPlan` is the copy that playback uses, so Displays.swift does not depend on SwiftData.
+
+The Library shows a list instead of a thumbnail grid. The file names are about 55 characters long and differ in the middle, so any truncation hides the difference. Names wrap and are never shortened in the list.
+
+The interval counts playing time on the suspending clock. A video that plays once uses a boundary time observer on the player, which follows pauses, speed and restarts. The fade goes through black because the owner asked for a fade out and a fade in. An independent UI review suggested a crossfade as the default. The owner's request took priority.
+
+A new video loads, and its first frame is ready, before the old video fades or closes. A pause during the fade out cancels the change and brings the old video back.
+
+The menu bar icon is one bold "M" ribbon in a vector file. The earlier artwork had stacked frames and thin lines that blurred at 18 points. The app icon keeps the full artwork.
